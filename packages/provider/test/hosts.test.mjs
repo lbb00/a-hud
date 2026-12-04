@@ -87,3 +87,63 @@ test("normalizes Antigravity quota, VCS and live lifecycle", () => {
   assert.equal(facts.git.dirty, true);
   assert.equal(facts.agents[0].type, "2 tasks");
 });
+
+test("renders both Antigravity model pools with active pool first, and ignores epoch-zero resets", () => {
+  const sharedQuota = {
+    "3p-5h": {
+      remaining_fraction: 1,
+      reset_time: "1970-01-01T00:00:00Z",
+      reset_in_seconds: 0,
+    },
+    "3p-weekly": {
+      remaining_fraction: 1,
+      reset_time: "1970-01-01T00:00:00Z",
+      reset_in_seconds: 0,
+    },
+    "gemini-weekly": {
+      remaining_fraction: 0.98,
+      reset_time: "2026-12-11T04:13:59Z",
+      reset_in_seconds: 604_233,
+    },
+    "gemini-5h": {
+      remaining_fraction: 0.97,
+      reset_in_seconds: 17_433,
+    },
+  };
+
+  const gemini = normalizeAntigravityStatus({
+    product: "antigravity",
+    model: { id: "Gemini 4 Hydrogen (Medium)", display_name: "Gemini 4 Hydrogen (Medium)" },
+    quota: sharedQuota,
+    agent_state: "authenticating",
+  }, { ...state, platform: "antigravity" }, 1_000);
+
+  assert.equal(gemini.status, "working");
+  assert.deepEqual(
+    gemini.limits.map((l) => `${l.group}:${l.label}`),
+    ["G:5h", "G:7d", "C:5h", "C:7d"],
+  );
+  assert.equal(gemini.limits[0].windowSeconds, 18_000);
+  assert.equal(gemini.limits[1].windowSeconds, 604_800);
+  assert.equal(Math.round(gemini.limits[0].percent), 3);
+  assert.equal(Math.round(gemini.limits[1].percent), 2);
+  assert.deepEqual(gemini.resets, [
+    { label: "5h", resetAt: 18_433 },
+    { label: "7d", resetAt: "2026-12-11T04:13:59Z" },
+  ]);
+
+  const claude = normalizeAntigravityStatus({
+    product: "antigravity",
+    model: { id: "claude-opus-5-5-medium", display_name: "Claude Opus 5.5 (Medium)" },
+    quota: sharedQuota,
+    agent_state: "idle",
+  }, { ...state, platform: "antigravity" }, 1_000);
+
+  assert.equal(claude.status, "idle");
+  assert.deepEqual(
+    claude.limits.map((l) => `${l.group}:${l.label}`),
+    ["C:5h", "C:7d", "G:5h", "G:7d"],
+  );
+  assert.deepEqual(claude.limits.map((l) => Math.round(l.percent)), [0, 0, 3, 2]);
+  assert.deepEqual(claude.resets, []);
+});

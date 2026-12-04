@@ -430,6 +430,26 @@ function displayPath(cwd) {
   if (cwd.startsWith(`${home}${path.sep}`)) return `~/${cwd.slice(home.length + 1)}`;
   return cwd;
 }
+function windowSeverity(limit, now) {
+  let severity = toneSeverity(toneFor(
+    Math.floor(limit.percent),
+    HUD_DESIGN.warning.quotaUsage.yellow,
+    HUD_DESIGN.warning.quotaUsage.red
+  ));
+  const reset = toEpochSeconds(limit.resetAt);
+  const windowSeconds = limit.windowSeconds;
+  if (Math.floor(limit.percent) < HUD_DESIGN.quota.paceNoiseFloorUsage || reset == null || !windowSeconds) return severity;
+  const remaining = Math.max(1, Math.min(windowSeconds, reset - now));
+  const elapsed = windowSeconds - remaining;
+  if (elapsed < windowSeconds * HUD_DESIGN.quota.paceNoiseFloorFraction) return severity;
+  const projected = Math.floor(limit.percent) * windowSeconds / elapsed;
+  const pace = toneFor(
+    projected,
+    HUD_DESIGN.warning.quotaPace.yellow,
+    HUD_DESIGN.warning.quotaPace.red
+  );
+  return worseSeverity(severity, toneSeverity(pace));
+}
 function quotaSeverity(snapshot, now = snapshot.observedAt) {
   let binding = snapshot.limits[0];
   for (const limit of snapshot.limits) {
@@ -437,29 +457,7 @@ function quotaSeverity(snapshot, now = snapshot.observedAt) {
       binding = limit;
     }
   }
-  if (!binding) return "plain";
-  let severity = toneSeverity(toneFor(
-    Math.floor(binding.percent),
-    HUD_DESIGN.warning.quotaUsage.yellow,
-    HUD_DESIGN.warning.quotaUsage.red
-  ));
-  {
-    const limit = binding;
-    const reset = toEpochSeconds(limit.resetAt);
-    const windowSeconds = limit.windowSeconds;
-    if (Math.floor(limit.percent) < HUD_DESIGN.quota.paceNoiseFloorUsage || reset == null || !windowSeconds) return severity;
-    const remaining = Math.max(1, Math.min(windowSeconds, reset - now));
-    const elapsed = windowSeconds - remaining;
-    if (elapsed < windowSeconds * HUD_DESIGN.quota.paceNoiseFloorFraction) return severity;
-    const projected = Math.floor(limit.percent) * windowSeconds / elapsed;
-    const pace = toneFor(
-      projected,
-      HUD_DESIGN.warning.quotaPace.yellow,
-      HUD_DESIGN.warning.quotaPace.red
-    );
-    severity = worseSeverity(severity, toneSeverity(pace));
-  }
-  return severity;
+  return binding ? windowSeverity(binding, now) : "plain";
 }
 var IMPLICIT_QUOTA_LABELS = /* @__PURE__ */ new Set(["5h", "7d", "1d"]);
 function quotaTone(percent) {
@@ -471,6 +469,25 @@ function quotaTone(percent) {
 }
 function renderQuota(snapshot, colors) {
   const { limits } = snapshot;
+  const hasGroups = limits.some((limit) => Boolean(limit.group));
+  if (hasGroups) {
+    const groups = [];
+    for (const limit of limits) {
+      const name = limit.group || "";
+      const current = groups.find((entry) => entry.name === name);
+      if (current) current.items.push(limit);
+      else groups.push({ name, items: [limit] });
+    }
+    const rendered = groups.map((group) => {
+      const parts2 = group.items.map((limit) => signal(
+        `${Math.floor(limit.percent)}%`,
+        severityTone(windowSeverity(limit, snapshot.observedAt)),
+        colors
+      ));
+      return `${group.name}${parts2.join("/")}`;
+    });
+    return `#${rendered.join(" ")}`;
+  }
   const implicit = limits.every((limit) => IMPLICIT_QUOTA_LABELS.has(limit.label));
   if (implicit) {
     const text = `#${limits.map((limit) => `${Math.floor(limit.percent)}%`).join("/")}`;
