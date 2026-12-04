@@ -256,6 +256,52 @@ test("renders Cursor and Antigravity through the shared statusline entrypoint", 
   assert.equal(antigravity.status, 0, antigravity.stderr);
   assert.match(antigravity.stdout, /^Gemini 3\.5 Flash \| H \| 88k\/14% \| #6%/);
   assert.match(antigravity.stdout, /agy-demo \|  main\*/);
+
+  const antigravityShared = run({
+    product: "antigravity",
+    session_id: "agy-shared",
+    conversation_id: "agy-shared",
+    cwd: "/workspace/agy-demo",
+    terminal_width: 100,
+    model: { id: "Gemini 4 Hydrogen (Medium)", display_name: "Gemini 4 Hydrogen (Medium)", effort: "medium" },
+    context_window: {
+      total_input_tokens: 10_000,
+      context_window_size: 1_048_576,
+      used_percentage: 1,
+    },
+    quota: {
+      "3p-5h": { remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z", reset_in_seconds: 0 },
+      "3p-weekly": { remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z", reset_in_seconds: 0 },
+      "gemini-5h": { remaining_fraction: 0.9725, reset_time: "2026-12-04T09:13:59Z", reset_in_seconds: 17433 },
+      "gemini-weekly": { remaining_fraction: 0.9807, reset_time: "2026-12-11T04:13:59Z", reset_in_seconds: 604233 },
+    },
+    agent_state: "idle",
+  });
+  assert.equal(antigravityShared.status, 0, antigravityShared.stderr);
+  assert.match(antigravityShared.stdout, /^Gemini 4 Hydrogen \| M \| 10k\/1% \| #G2%\/1% C0%\/0%/);
+
+  const antigravityClaude = run({
+    product: "antigravity",
+    session_id: "agy-claude",
+    conversation_id: "agy-claude",
+    cwd: "/workspace/agy-demo",
+    terminal_width: 100,
+    model: { id: "claude-opus-5-5-medium", display_name: "Claude Opus 5.5 (Medium)", effort: "medium" },
+    context_window: {
+      total_input_tokens: 10_000,
+      context_window_size: 200_000,
+      used_percentage: 5,
+    },
+    quota: {
+      "3p-5h": { remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z", reset_in_seconds: 0 },
+      "3p-weekly": { remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z", reset_in_seconds: 0 },
+      "gemini-5h": { remaining_fraction: 0.9725, reset_time: "2026-12-04T09:13:59Z", reset_in_seconds: 17433 },
+      "gemini-weekly": { remaining_fraction: 0.9807, reset_time: "2026-12-11T04:13:59Z", reset_in_seconds: 604233 },
+    },
+    agent_state: "idle",
+  });
+  assert.equal(antigravityClaude.status, 0, antigravityClaude.stderr);
+  assert.match(antigravityClaude.stdout, /^Claude Opus 5\.5 \| M \| 10k\/5% \| #C0%\/0% G2%\/1%/);
 });
 
 test("returns neutral Antigravity hook decisions without changing permissions", async (t) => {

@@ -1517,6 +1517,9 @@ function normalizeClaudeStatus(input, state, derived) {
 }
 
 // ../../packages/provider/dist/hosts.js
+var FIVE_HOUR_SECONDS2 = 18e3;
+var ONE_DAY_SECONDS = 86400;
+var SEVEN_DAY_SECONDS2 = 604800;
 function finite2(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -1593,31 +1596,85 @@ function antigravityStatus(input, state) {
     return "working";
   if (input.agent_state === "idle")
     return "idle";
-  if (["thinking", "working", "tool_use", "initializing"].includes(String(input.agent_state)))
+  if (["thinking", "working", "tool_use", "initializing", "authenticating"].includes(String(input.agent_state)))
     return "working";
   return state.status;
 }
-function antigravityQuota(input) {
-  const limits = [];
-  const resets = [];
-  for (const [bucket, value] of Object.entries(input.quota || {})) {
+function antigravityQuotaPoolMeta(bucket, hasBothPools, isThirdPartyModel) {
+  if (!hasBothPools)
+    return { groupOrder: 0 };
+  if (/^gemini-/i.test(bucket)) {
+    return { group: "G", groupOrder: isThirdPartyModel ? 1 : 0 };
+  }
+  if (/^3p-/i.test(bucket)) {
+    return { group: "C", groupOrder: isThirdPartyModel ? 0 : 1 };
+  }
+  return { groupOrder: 2 };
+}
+function antigravityQuotaWindow(bucket) {
+  if (/5h|five.?hour/i.test(bucket)) {
+    return { label: "5h", windowSeconds: FIVE_HOUR_SECONDS2, order: 0 };
+  }
+  if (/daily|one.?day|1d/i.test(bucket)) {
+    return { label: "1d", windowSeconds: ONE_DAY_SECONDS, order: 1 };
+  }
+  if (/weekly|seven.?day|7d/i.test(bucket)) {
+    return { label: "7d", windowSeconds: SEVEN_DAY_SECONDS2, order: 2 };
+  }
+  return { label: bucket, order: 3 };
+}
+function validResetAt(resetTime, resetInSeconds, observedAt) {
+  if (resetTime != null && resetTime !== "") {
+    const numeric = Number(resetTime);
+    if (Number.isFinite(numeric)) {
+      if (numeric > 0)
+        return resetTime;
+    } else {
+      const parsed = Date.parse(String(resetTime));
+      if (Number.isFinite(parsed) && parsed > 0)
+        return resetTime;
+    }
+  }
+  const delta = finite2(resetInSeconds);
+  if (delta != null && delta > 0) {
+    return observedAt + delta;
+  }
+  return void 0;
+}
+function antigravityQuota(input, model, observedAt) {
+  const entries = Object.entries(input.quota || {});
+  const hasBothPools = entries.some(([key]) => /^gemini-/i.test(key)) && entries.some(([key]) => /^3p-/i.test(key));
+  const isThirdPartyModel = /\b(claude|opus|sonnet|haiku|gpt|codex)\b|^o[134](?:-|\b)/i.test(model);
+  const items = [];
+  for (const [bucket, value] of entries) {
     const remaining = finite2(value?.remaining_fraction);
     if (remaining == null)
       continue;
-    const label = /weekly|seven.?day|7d/i.test(bucket) ? "7d" : /daily|one.?day|1d/i.test(bucket) ? "1d" : bucket;
-    const resetAt = value.reset_time;
-    limits.push({
-      label,
-      percent: Math.max(0, Math.min(100, (1 - remaining) * 100)),
-      ...resetAt == null ? {} : { resetAt }
+    const { group, groupOrder } = antigravityQuotaPoolMeta(bucket, hasBothPools, isThirdPartyModel);
+    const { label, windowSeconds, order } = antigravityQuotaWindow(bucket);
+    const resetAt = validResetAt(value.reset_time, value.reset_in_seconds, observedAt);
+    items.push({
+      groupOrder,
+      order,
+      limit: {
+        label,
+        percent: Math.max(0, Math.min(100, (1 - remaining) * 100)),
+        ...windowSeconds == null ? {} : { windowSeconds },
+        ...resetAt == null ? {} : { resetAt },
+        ...group == null ? {} : { group }
+      },
+      ...resetAt != null && groupOrder === 0 ? { reset: { label, resetAt } } : {}
     });
-    if (resetAt != null)
-      resets.push({ label, resetAt });
   }
-  return { limits, resets };
+  items.sort((a, b) => a.groupOrder - b.groupOrder || a.order - b.order);
+  return {
+    limits: items.map((item) => item.limit),
+    resets: items.flatMap((item) => item.reset ? [item.reset] : [])
+  };
 }
 function normalizeAntigravityStatus(input, state, observedAt = Math.floor(Date.now() / 1e3)) {
-  const quota = antigravityQuota(input);
+  const model = statusModel(input) || state.model;
+  const quota = antigravityQuota(input, model, observedAt);
   const taskCount = Math.max(0, Math.floor(finite2(input.task_count) || 0));
   const agents = taskCount > 0 && !state.agents.some((agent) => agent.status === "running") ? [
     {
@@ -2909,6 +2966,26 @@ function displayPath(cwd) {
   if (cwd.startsWith(`${home}${path11.sep}`)) return `~/${cwd.slice(home.length + 1)}`;
   return cwd;
 }
+function windowSeverity(limit, now) {
+  let severity = toneSeverity(toneFor(
+    Math.floor(limit.percent),
+    HUD_DESIGN.warning.quotaUsage.yellow,
+    HUD_DESIGN.warning.quotaUsage.red
+  ));
+  const reset = toEpochSeconds(limit.resetAt);
+  const windowSeconds = limit.windowSeconds;
+  if (Math.floor(limit.percent) < HUD_DESIGN.quota.paceNoiseFloorUsage || reset == null || !windowSeconds) return severity;
+  const remaining = Math.max(1, Math.min(windowSeconds, reset - now));
+  const elapsed = windowSeconds - remaining;
+  if (elapsed < windowSeconds * HUD_DESIGN.quota.paceNoiseFloorFraction) return severity;
+  const projected = Math.floor(limit.percent) * windowSeconds / elapsed;
+  const pace = toneFor(
+    projected,
+    HUD_DESIGN.warning.quotaPace.yellow,
+    HUD_DESIGN.warning.quotaPace.red
+  );
+  return worseSeverity(severity, toneSeverity(pace));
+}
 function quotaSeverity(snapshot, now = snapshot.observedAt) {
   let binding = snapshot.limits[0];
   for (const limit of snapshot.limits) {
@@ -2916,29 +2993,7 @@ function quotaSeverity(snapshot, now = snapshot.observedAt) {
       binding = limit;
     }
   }
-  if (!binding) return "plain";
-  let severity = toneSeverity(toneFor(
-    Math.floor(binding.percent),
-    HUD_DESIGN.warning.quotaUsage.yellow,
-    HUD_DESIGN.warning.quotaUsage.red
-  ));
-  {
-    const limit = binding;
-    const reset = toEpochSeconds(limit.resetAt);
-    const windowSeconds = limit.windowSeconds;
-    if (Math.floor(limit.percent) < HUD_DESIGN.quota.paceNoiseFloorUsage || reset == null || !windowSeconds) return severity;
-    const remaining = Math.max(1, Math.min(windowSeconds, reset - now));
-    const elapsed = windowSeconds - remaining;
-    if (elapsed < windowSeconds * HUD_DESIGN.quota.paceNoiseFloorFraction) return severity;
-    const projected = Math.floor(limit.percent) * windowSeconds / elapsed;
-    const pace = toneFor(
-      projected,
-      HUD_DESIGN.warning.quotaPace.yellow,
-      HUD_DESIGN.warning.quotaPace.red
-    );
-    severity = worseSeverity(severity, toneSeverity(pace));
-  }
-  return severity;
+  return binding ? windowSeverity(binding, now) : "plain";
 }
 var IMPLICIT_QUOTA_LABELS = /* @__PURE__ */ new Set(["5h", "7d", "1d"]);
 function quotaTone(percent2) {
@@ -2950,6 +3005,25 @@ function quotaTone(percent2) {
 }
 function renderQuota(snapshot, colors) {
   const { limits } = snapshot;
+  const hasGroups = limits.some((limit) => Boolean(limit.group));
+  if (hasGroups) {
+    const groups = [];
+    for (const limit of limits) {
+      const name = limit.group || "";
+      const current = groups.find((entry) => entry.name === name);
+      if (current) current.items.push(limit);
+      else groups.push({ name, items: [limit] });
+    }
+    const rendered = groups.map((group) => {
+      const parts2 = group.items.map((limit) => signal(
+        `${Math.floor(limit.percent)}%`,
+        severityTone(windowSeverity(limit, snapshot.observedAt)),
+        colors
+      ));
+      return `${group.name}${parts2.join("/")}`;
+    });
+    return `#${rendered.join(" ")}`;
+  }
   const implicit = limits.every((limit) => IMPLICIT_QUOTA_LABELS.has(limit.label));
   if (implicit) {
     const text = `#${limits.map((limit) => `${Math.floor(limit.percent)}%`).join("/")}`;

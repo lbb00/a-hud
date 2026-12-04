@@ -50,6 +50,7 @@ export interface UsageLimit {
   percent: number;
   resetAt?: number | string;
   windowSeconds?: number;
+  group?: string;
 }
 
 export interface UsageReset {
@@ -155,7 +156,7 @@ export interface AntigravityStatusInput extends ClaudeStatusInput {
     reset_time?: number | string;
     reset_in_seconds?: number;
   }>;
-  agent_state?: "idle" | "thinking" | "working" | "tool_use" | "initializing" | string;
+  agent_state?: "idle" | "thinking" | "working" | "tool_use" | "initializing" | "authenticating" | string;
   vcs?: {
     type?: string;
     branch?: string;
@@ -167,6 +168,9 @@ export interface AntigravityStatusInput extends ClaudeStatusInput {
   task_count?: number;
   terminal_width?: number;
   execution_mode?: string;
+  email?: string;
+  sandbox?: { enabled?: boolean };
+  exceeds_200k_tokens?: boolean | null;
 }
 
 /**
