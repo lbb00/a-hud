@@ -57,6 +57,12 @@ async function prepareHome(root, name, transcript, now) {
   await fs.mkdir(path.dirname(portedHealth), { recursive: true });
   await fs.writeFile(portedHealth, "none\n");
   await fs.utimes(portedHealth, now, now);
+  // The shell HUD has no promotional-window concept, so parity runs with the
+  // shared schedule switched off to stay independent of the current date.
+  await fs.writeFile(
+    path.join(home, ".agent-hud", "config.json"),
+    JSON.stringify({ shared: false }),
+  );
   const transcriptPath = path.join(home, "transcript.jsonl");
   await fs.writeFile(transcriptPath, transcript);
   await fs.utimes(transcriptPath, now - 100, now - 100);

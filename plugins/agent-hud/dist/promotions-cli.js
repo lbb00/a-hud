@@ -24,8 +24,8 @@ import path2 from "node:path";
 // ../../packages/provider/dist/promotions/bundled.js
 var BUNDLED_PROMOTIONS = {
   "version": 1,
-  "updated": "2026-11-12",
-  "notes": `Shared promotional windows. Vendor campaigns appear in no host's status payload and change without notice, so they are maintained here by pull request instead of being hardcoded in the runtime. Clock times are UTC unless a window sets "timezone". DeepSeek's idle-hour pricing is permanent: Beijing weekdays (Monday to Friday) 09:00-12:00 and 14:00-18:00 are peak, and every other hour, weekends included, is idle at half price. Chinese statutory holidays are not modeled yet, so a holiday that falls on a weekday still reads as peak. The three idle-hour entries share "group": "deepseek-offpeak", so the countdown covers the whole continuous idle stretch instead of stopping at the end of whichever entry is open. See the README for the field reference.`,
+  "updated": "2026-12-25",
+  "notes": `Shared promotional windows. Vendor campaigns appear in no host's status payload and change without notice, so they are maintained here by pull request instead of being hardcoded in the runtime. Clock times are UTC unless a window sets "timezone". DeepSeek's idle-hour pricing is permanent: Beijing weekdays (Monday to Friday) 09:00-12:00 and 14:00-18:00 are peak, and every other hour, weekends included, is idle at half price. Chinese statutory holidays are not modeled yet, so a holiday that falls on a weekday still reads as peak. The three idle-hour entries share "group": "deepseek-offpeak", so the countdown covers the whole continuous idle stretch instead of stopping at the end of whichever entry is open. Claude's Holiday 2026 promotion grants 2x usage on eligible paid subscriptions (including Claude Code, excluding API and non-first-party routes) from 2026-12-21 11:00 PT through 2027-01-03 16:00 PT; its three entries share "group": "claude-holiday-2026". See the README for the field reference.`,
   "promotions": [
     {
       "id": "deepseek-offpeak-overnight",
@@ -70,6 +70,54 @@ var BUNDLED_PROMOTIONS = {
       ],
       "start": "00:00",
       "end": "00:00"
+    },
+    {
+      "id": "claude-holiday-2026-start",
+      "label": "2x",
+      "group": "claude-holiday-2026",
+      "platforms": [
+        "claude"
+      ],
+      "endpoints": [
+        "api.anthropic.com"
+      ],
+      "timezone": "America/Los_Angeles",
+      "from": "2026-12-21",
+      "until": "2026-12-21",
+      "start": "11:00",
+      "end": "00:00"
+    },
+    {
+      "id": "claude-holiday-2026-main",
+      "label": "2x",
+      "group": "claude-holiday-2026",
+      "platforms": [
+        "claude"
+      ],
+      "endpoints": [
+        "api.anthropic.com"
+      ],
+      "timezone": "America/Los_Angeles",
+      "from": "2026-12-22",
+      "until": "2027-01-02",
+      "start": "00:00",
+      "end": "00:00"
+    },
+    {
+      "id": "claude-holiday-2026-end",
+      "label": "2x",
+      "group": "claude-holiday-2026",
+      "platforms": [
+        "claude"
+      ],
+      "endpoints": [
+        "api.anthropic.com"
+      ],
+      "timezone": "America/Los_Angeles",
+      "from": "2027-01-03",
+      "until": "2027-01-03",
+      "start": "00:00",
+      "end": "16:00"
     }
   ]
 };
