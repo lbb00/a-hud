@@ -19,6 +19,7 @@ import {
 export function promotions(
   platform: Platform | undefined,
   endpoint?: string,
+  model?: string,
 ): void {
   const sources = promotionSources();
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -30,8 +31,9 @@ export function promotions(
   const endpointFilter = endpoint === undefined
     ? "not provided (endpoint-scoped windows excluded)"
     : normalizedEndpoint || "invalid";
+  const modelFilter = model === undefined ? "" : `; model ${model || "empty"}`;
   process.stdout.write(
-    `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}\n`,
+    `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}${modelFilter}\n`,
   );
 
   const windows = [...sources.local, ...sources.shared];
@@ -41,7 +43,7 @@ export function promotions(
   for (const window of sources.local) describe(window, "local");
   for (const window of sources.shared) describe(window, "shared");
 
-  const status = resolvePromotion(windows, { platform, endpoint });
+  const status = resolvePromotion(windows, { platform, endpoint, model });
   process.stdout.write(
     status === null
       ? "now: no window active or upcoming\n"
@@ -83,6 +85,7 @@ function describe(window: PromotionWindow, origin: string): void {
     window.timezone || "UTC",
     window.platforms?.join(",") || "all hosts",
     window.endpoints?.join(",") || "",
+    window.models ? `models ${window.models.join(",")}` : "",
     window.group ? `group ${window.group}` : "",
     window.days ? `days ${window.days.join(",")}` : "",
     window.from || window.until ? `${window.from || "…"}..${window.until || "…"}` : "",

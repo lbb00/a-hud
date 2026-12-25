@@ -499,6 +499,14 @@ function normalizeWindow(value, index) {
       return null;
     window.endpoints = endpoints;
   }
+  if (raw.models !== void 0) {
+    if (!Array.isArray(raw.models))
+      return null;
+    const models = [...new Set(raw.models.map((entry) => safeText(entry, 64).toLowerCase()).filter(Boolean))];
+    if (!models.length)
+      return null;
+    window.models = models;
+  }
   if (raw.days !== void 0) {
     const days = normalizeDays(raw.days);
     if (!days)
@@ -581,10 +589,11 @@ function readPromotionWindows(env = process.env) {
 function resolvePromotion(windows, options = {}) {
   const now = options.now ?? Math.floor(Date.now() / 1e3);
   const endpoint = endpointHost(options.endpoint);
+  const model = safeText(options.model, 128).toLowerCase();
   const applicable = windows.filter((window) => (!window.platforms?.length || !options.platform || window.platforms.includes(options.platform)) && // An unstated platform is a caller that did not narrow the question; an
-  // unstated endpoint is a caller that cannot tell which API it is billed
-  // on, and that is the one case a per-endpoint campaign must not survive.
-  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)));
+  // unstated endpoint or model is a caller that cannot tell which API or
+  // model pool is billed, and scoped campaigns must not survive that.
+  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)) && (!window.models?.length || model !== "" && window.models.some((pattern) => model.includes(pattern))));
   const occurrencesByWindow = /* @__PURE__ */ new Map();
   const byGroup = /* @__PURE__ */ new Map();
   const groupSize = /* @__PURE__ */ new Map();

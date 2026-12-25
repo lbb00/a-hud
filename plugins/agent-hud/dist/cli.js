@@ -769,6 +769,14 @@ function normalizeWindow(value, index) {
       return null;
     window.endpoints = endpoints;
   }
+  if (raw.models !== void 0) {
+    if (!Array.isArray(raw.models))
+      return null;
+    const models = [...new Set(raw.models.map((entry) => safeText(entry, 64).toLowerCase()).filter(Boolean))];
+    if (!models.length)
+      return null;
+    window.models = models;
+  }
   if (raw.days !== void 0) {
     const days = normalizeDays(raw.days);
     if (!days)
@@ -851,10 +859,11 @@ function readPromotionWindows(env = process.env) {
 function resolvePromotion(windows, options = {}) {
   const now = options.now ?? Math.floor(Date.now() / 1e3);
   const endpoint = endpointHost(options.endpoint);
+  const model = safeText(options.model, 128).toLowerCase();
   const applicable = windows.filter((window) => (!window.platforms?.length || !options.platform || window.platforms.includes(options.platform)) && // An unstated platform is a caller that did not narrow the question; an
-  // unstated endpoint is a caller that cannot tell which API it is billed
-  // on, and that is the one case a per-endpoint campaign must not survive.
-  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)));
+  // unstated endpoint or model is a caller that cannot tell which API or
+  // model pool is billed, and scoped campaigns must not survive that.
+  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)) && (!window.models?.length || model !== "" && window.models.some((pattern) => model.includes(pattern))));
   const occurrencesByWindow = /* @__PURE__ */ new Map();
   const byGroup = /* @__PURE__ */ new Map();
   const groupSize = /* @__PURE__ */ new Map();
@@ -2583,7 +2592,7 @@ function snapshotFromAntigravity(facts, fallbackGit = null, promotion = null) {
 }
 
 // src/promotions-cli.ts
-function promotions(platform, endpoint) {
+function promotions(platform, endpoint, model) {
   const sources = promotionSources();
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   process.stdout.write(`config: ${resolveConfigPath()}
@@ -2596,8 +2605,9 @@ function promotions(platform, endpoint) {
 `);
   const normalizedEndpoint = endpoint === void 0 ? void 0 : endpointHost(endpoint);
   const endpointFilter = endpoint === void 0 ? "not provided (endpoint-scoped windows excluded)" : normalizedEndpoint || "invalid";
+  const modelFilter = model === void 0 ? "" : `; model ${model || "empty"}`;
   process.stdout.write(
-    `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}
+    `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}${modelFilter}
 `
   );
   const windows = [...sources.local, ...sources.shared];
@@ -2606,7 +2616,7 @@ function promotions(platform, endpoint) {
   }
   for (const window of sources.local) describe(window, "local");
   for (const window of sources.shared) describe(window, "shared");
-  const status = resolvePromotion(windows, { platform, endpoint });
+  const status = resolvePromotion(windows, { platform, endpoint, model });
   process.stdout.write(
     status === null ? "now: no window active or upcoming\n" : status.changesAt === null ? `now: ${status.id} active, no end date
 ` : `now: ${status.id} ${status.active ? "active until" : "starts"} ${localTime(status.changesAt)}
@@ -2628,6 +2638,7 @@ function describe(window, origin) {
     window.timezone || "UTC",
     window.platforms?.join(",") || "all hosts",
     window.endpoints?.join(",") || "",
+    window.models ? `models ${window.models.join(",")}` : "",
     window.group ? `group ${window.group}` : "",
     window.days ? `days ${window.days.join(",")}` : "",
     window.from || window.until ? `${window.from || "\u2026"}..${window.until || "\u2026"}` : ""
@@ -3657,10 +3668,11 @@ async function statusline() {
   };
   if (isAntigravity) {
     const host = input;
+    const facts2 = normalizeAntigravityStatus(host, state);
     const snapshot2 = snapshotFromAntigravity(
-      normalizeAntigravityStatus(host, state),
+      facts2,
       host.vcs ? null : readGit(cwd),
-      currentPromotion({ platform: "antigravity" })
+      currentPromotion({ platform: "antigravity", model: facts2.model })
     );
     printStatusline(renderSnapshot(snapshot2, {
       activity: false,
@@ -3672,10 +3684,11 @@ async function statusline() {
     const host = input;
     const plan = await readCursorPlanUsage();
     if (plan.stale) await spawnCursorUsageRefresh(CLI_PATH2);
+    const facts2 = normalizeCursorStatus(host, state, void 0, plan.usage);
     const snapshot2 = snapshotFromCursor(
-      normalizeCursorStatus(host, state, void 0, plan.usage),
+      facts2,
       readGit(cwd),
-      currentPromotion({ platform: "cursor" })
+      currentPromotion({ platform: "cursor", model: facts2.model })
     );
     printStatusline(renderSnapshot(snapshot2, {
       activity: false,
@@ -3698,7 +3711,7 @@ async function statusline() {
   const snapshot = snapshotFromClaude(
     facts,
     readGit(cwd),
-    currentPromotion({ platform: "claude", endpoint })
+    currentPromotion({ platform: "claude", endpoint, model: facts.model })
   );
   printStatusline(renderSnapshot(snapshot, { activity: false }));
 }
@@ -3769,7 +3782,7 @@ async function currentSnapshot(args, git = getGitStatus) {
   return snapshotFromState(
     state,
     git(state.cwd || cwd),
-    currentPromotion({ platform: state.platform })
+    currentPromotion({ platform: state.platform, model: state.model })
   );
 }
 async function renderCurrent(args, git = getGitStatus) {
@@ -3921,7 +3934,7 @@ Usage:
   agent-hud setup all
   agent-hud demo
   agent-hud promotions [--platform claude|codex|cursor|antigravity|pi]
-                       [--endpoint URL]
+                       [--endpoint URL] [--model NAME]
                                      inspect configured promotional windows
 
 Environment:
@@ -3940,7 +3953,11 @@ async function main(argv = process2.argv.slice(2)) {
   if (command === "setup") return setup(args);
   if (command === "demo") return demo();
   if (command === "promotions") {
-    return promotions(hookPlatform(args), valueAfter(args, "--endpoint") ?? void 0);
+    return promotions(
+      hookPlatform(args),
+      valueAfter(args, "--endpoint") ?? void 0,
+      valueAfter(args, "--model") ?? void 0
+    );
   }
   if (command === "refresh-health") return refreshHealthCommand(args);
   if (command === "refresh-cursor-usage") return refreshCursorUsageCommand(args);

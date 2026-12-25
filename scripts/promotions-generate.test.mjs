@@ -67,6 +67,18 @@ test("every shared window carries the fields the HUD needs", async () => {
         assert.ok(PLATFORMS.includes(platform), `${platform} is not a supported host`);
       }
     }
+    if (window.models !== undefined) {
+      assert.ok(
+        Array.isArray(window.models) && window.models.length,
+        "models must be a non-empty list",
+      );
+      for (const model of window.models) {
+        assert.ok(
+          typeof model === "string" && model.trim().length > 0,
+          `${JSON.stringify(model)} is not a valid model pattern`,
+        );
+      }
+    }
   }
   const ids = document.promotions.map((window) => window.id);
   assert.equal(new Set(ids).size, ids.length, "shared window ids must be unique");

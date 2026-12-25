@@ -423,6 +423,14 @@ function normalizeWindow(value, index) {
       return null;
     window.endpoints = endpoints;
   }
+  if (raw.models !== void 0) {
+    if (!Array.isArray(raw.models))
+      return null;
+    const models = [...new Set(raw.models.map((entry) => safeText(entry, 64).toLowerCase()).filter(Boolean))];
+    if (!models.length)
+      return null;
+    window.models = models;
+  }
   if (raw.days !== void 0) {
     const days = normalizeDays(raw.days);
     if (!days)
@@ -501,10 +509,11 @@ function promotionSources(env = process.env) {
 function resolvePromotion(windows, options = {}) {
   const now = options.now ?? Math.floor(Date.now() / 1e3);
   const endpoint = endpointHost(options.endpoint);
+  const model = safeText(options.model, 128).toLowerCase();
   const applicable = windows.filter((window) => (!window.platforms?.length || !options.platform || window.platforms.includes(options.platform)) && // An unstated platform is a caller that did not narrow the question; an
-  // unstated endpoint is a caller that cannot tell which API it is billed
-  // on, and that is the one case a per-endpoint campaign must not survive.
-  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)));
+  // unstated endpoint or model is a caller that cannot tell which API or
+  // model pool is billed, and scoped campaigns must not survive that.
+  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)) && (!window.models?.length || model !== "" && window.models.some((pattern) => model.includes(pattern))));
   const occurrencesByWindow = /* @__PURE__ */ new Map();
   const byGroup = /* @__PURE__ */ new Map();
   const groupSize = /* @__PURE__ */ new Map();
@@ -557,7 +566,7 @@ function resolvePromotion(windows, options = {}) {
 }
 
 // src/promotions-cli.ts
-function promotions(platform, endpoint) {
+function promotions(platform, endpoint, model) {
   const sources = promotionSources();
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   process.stdout.write(`config: ${resolveConfigPath()}
@@ -570,8 +579,9 @@ function promotions(platform, endpoint) {
 `);
   const normalizedEndpoint = endpoint === void 0 ? void 0 : endpointHost(endpoint);
   const endpointFilter = endpoint === void 0 ? "not provided (endpoint-scoped windows excluded)" : normalizedEndpoint || "invalid";
+  const modelFilter = model === void 0 ? "" : `; model ${model || "empty"}`;
   process.stdout.write(
-    `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}
+    `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}${modelFilter}
 `
   );
   const windows = [...sources.local, ...sources.shared];
@@ -580,7 +590,7 @@ function promotions(platform, endpoint) {
   }
   for (const window of sources.local) describe(window, "local");
   for (const window of sources.shared) describe(window, "shared");
-  const status = resolvePromotion(windows, { platform, endpoint });
+  const status = resolvePromotion(windows, { platform, endpoint, model });
   process.stdout.write(
     status === null ? "now: no window active or upcoming\n" : status.changesAt === null ? `now: ${status.id} active, no end date
 ` : `now: ${status.id} ${status.active ? "active until" : "starts"} ${localTime(status.changesAt)}
@@ -602,6 +612,7 @@ function describe(window, origin) {
     window.timezone || "UTC",
     window.platforms?.join(",") || "all hosts",
     window.endpoints?.join(",") || "",
+    window.models ? `models ${window.models.join(",")}` : "",
     window.group ? `group ${window.group}` : "",
     window.days ? `days ${window.days.join(",")}` : "",
     window.from || window.until ? `${window.from || "\u2026"}..${window.until || "\u2026"}` : ""
