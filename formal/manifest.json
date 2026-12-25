@@ -19,7 +19,7 @@
     {
       "file": "packages/provider/src/io.ts",
       "spec": "formal/smt/hygiene_lock_toctou.smt2",
-      "sha256": "2bcbf01be6df24c638738c3c696027fc8cb5c737d0eb97da7e28b03e9fca2df8"
+      "sha256": "77b0e4fed64d5c7b02bba527225e5428a94786292daecda01cd731845986fc2f"
     }
   ]
 }
