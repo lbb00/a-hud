@@ -48,6 +48,7 @@ Provider 导入。
 为公开行为添加最窄、最直接的测试：
 
 - Provider 事实或生命周期：`packages/provider/test`；
+- 形式化规约、差分向量与源码指纹：`formal/`（`npm run verify:formal`，见 [formal/README.md](formal/README.md)）；
 - 展示策略或 ANSI 输出：`plugins/agent-hud/test`；
 - 宿主配置：`plugins/agent-hud/test/setup.test.mjs`；
 - shell 一致性：`plugins/agent-hud/test/legacy-differential.test.mjs`；
@@ -57,6 +58,7 @@ Provider 导入。
 
 ```bash
 npm run release:check
+npm run verify:formal # 本机已安装 Lean 4 与 Z3 且涉及镜像源码改动时
 node plugins/agent-hud/dist/cli.js setup codex --dry-run
 node plugins/agent-hud/dist/cli.js setup claude --dry-run
 node plugins/agent-hud/dist/cli.js setup cursor --dry-run

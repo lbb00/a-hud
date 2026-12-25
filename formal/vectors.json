@@ -1,0 +1,245 @@
+{
+  "windowEndMinute": [
+    { "id": "intraday", "startMin": 540, "endMin": 720, "expected": 720 },
+    { "id": "cross-midnight", "startMin": 1320, "endMin": 360, "expected": 1800 },
+    { "id": "full-day-midnight", "startMin": 0, "endMin": 0, "expected": 1440 },
+    { "id": "full-day-noon", "startMin": 720, "endMin": 720, "expected": 2160 }
+  ],
+  "chainOccurrences": [
+    {
+      "id": "touching-chain",
+      "initialEnd": 100,
+      "occurrences": [
+        { "id": "a", "startsAt": 100, "endsAt": 200 },
+        { "id": "b", "startsAt": 180, "endsAt": 300 },
+        { "id": "gap", "startsAt": 350, "endsAt": 500 }
+      ],
+      "expected": 300
+    },
+    {
+      "id": "covered-ignored",
+      "initialEnd": 250,
+      "occurrences": [
+        { "id": "c", "startsAt": 100, "endsAt": 200 },
+        { "id": "d", "startsAt": 250, "endsAt": 400 }
+      ],
+      "expected": 400
+    },
+    {
+      "id": "empty-chain",
+      "initialEnd": 120,
+      "occurrences": [],
+      "expected": 120
+    }
+  ],
+  "matchesScope": [
+    {
+      "id": "missing-endpoint-hidden",
+      "window": { "id": "ep", "platforms": ["claude"], "endpoints": ["api.anthropic.com"], "models": [] },
+      "query": { "platform": "claude", "endpoint": null, "model": null },
+      "expected": false
+    },
+    {
+      "id": "empty-endpoint-hidden",
+      "window": { "id": "ep", "platforms": ["claude"], "endpoints": ["api.anthropic.com"], "models": [] },
+      "query": { "platform": "claude", "endpoint": "", "model": null },
+      "expected": false
+    },
+    {
+      "id": "matching-endpoint-shown",
+      "window": { "id": "ep", "platforms": ["claude"], "endpoints": ["api.anthropic.com"], "models": [] },
+      "query": { "platform": "claude", "endpoint": "api.anthropic.com", "model": null },
+      "expected": true
+    },
+    {
+      "id": "missing-model-hidden",
+      "window": { "id": "md", "platforms": ["antigravity"], "endpoints": [], "models": ["gemini"] },
+      "query": { "platform": "antigravity", "endpoint": null, "model": null },
+      "expected": false
+    },
+    {
+      "id": "empty-model-hidden",
+      "window": { "id": "md", "platforms": ["antigravity"], "endpoints": [], "models": ["gemini"] },
+      "query": { "platform": "antigravity", "endpoint": null, "model": "" },
+      "expected": false
+    },
+    {
+      "id": "matching-model-case-insensitive",
+      "window": { "id": "md", "platforms": ["antigravity"], "endpoints": [], "models": ["gemini"] },
+      "query": { "platform": "antigravity", "endpoint": null, "model": "Gemini-2.5-Pro" },
+      "expected": true
+    },
+    {
+      "id": "wrong-platform-hidden",
+      "window": { "id": "pf", "platforms": ["claude"], "endpoints": [], "models": [] },
+      "query": { "platform": "codex", "endpoint": null, "model": null },
+      "expected": false
+    },
+    {
+      "id": "unstated-platform-allowed",
+      "window": { "id": "pf", "platforms": ["claude"], "endpoints": [], "models": [] },
+      "query": { "platform": null, "endpoint": null, "model": null },
+      "expected": true
+    },
+    {
+      "id": "empty-platform-allowed",
+      "window": { "id": "pf", "platforms": ["claude"], "endpoints": [], "models": [] },
+      "query": { "platform": "", "endpoint": null, "model": null },
+      "expected": true
+    }
+  ],
+  "resolveList": [
+    {
+      "id": "active-beats-pending",
+      "now": 100,
+      "occurrences": [
+        { "id": "later", "startsAt": 120, "endsAt": 180 },
+        { "id": "open", "startsAt": 90, "endsAt": 110 }
+      ],
+      "expected": "active:open"
+    },
+    {
+      "id": "first-active-wins",
+      "now": 100,
+      "occurrences": [
+        { "id": "first", "startsAt": 80, "endsAt": 120 },
+        { "id": "second", "startsAt": 70, "endsAt": 150 }
+      ],
+      "expected": "active:first"
+    },
+    {
+      "id": "earliest-pending-wins",
+      "now": 100,
+      "occurrences": [
+        { "id": "late", "startsAt": 200, "endsAt": 250 },
+        { "id": "soon", "startsAt": 120, "endsAt": 140 }
+      ],
+      "expected": "pending:soon:120"
+    },
+    {
+      "id": "all-past-none",
+      "now": 300,
+      "occurrences": [
+        { "id": "old", "startsAt": 100, "endsAt": 200 }
+      ],
+      "expected": "none"
+    }
+  ],
+  "mergeSources": [
+    {
+      "id": "local-shadows-and-disabled-excluded",
+      "local": ["main"],
+      "shared": ["start", "main", "end"],
+      "disabled": ["start"],
+      "expected": ["main", "end"]
+    },
+    {
+      "id": "all-disabled-empty-result",
+      "local": [],
+      "shared": ["start", "end"],
+      "disabled": ["start", "end"],
+      "expected": []
+    }
+  ],
+  "lifecycle": [
+    {
+      "id": "empty-idle",
+      "events": [],
+      "expectedStatus": "idle",
+      "expectedRunningTools": [],
+      "expectedRunningAgents": []
+    },
+    {
+      "id": "stop-closes-tool-keeps-agent",
+      "events": [
+        { "kind": "preToolUse", "toolId": "t1", "toolRunning": true, "agentId": "a1", "agentRunning": true },
+        { "kind": "stop", "backgroundTasksRunning": false }
+      ],
+      "expectedStatus": "working",
+      "expectedRunningTools": [],
+      "expectedRunningAgents": ["a1"]
+    },
+    {
+      "id": "stop-without-agent-is-idle",
+      "events": [
+        { "kind": "preToolUse", "toolId": "t1", "toolRunning": true },
+        { "kind": "stop", "backgroundTasksRunning": false }
+      ],
+      "expectedStatus": "idle",
+      "expectedRunningTools": [],
+      "expectedRunningAgents": []
+    },
+    {
+      "id": "stop-with-bg-stays-working",
+      "events": [
+        { "kind": "userPromptSubmit" },
+        { "kind": "stop", "backgroundTasksRunning": true }
+      ],
+      "expectedStatus": "working",
+      "expectedRunningTools": [],
+      "expectedRunningAgents": []
+    },
+    {
+      "id": "session-end-clears-both",
+      "events": [
+        { "kind": "preToolUse", "toolId": "t1", "toolRunning": true, "agentId": "a1", "agentRunning": true },
+        { "kind": "sessionEnd" }
+      ],
+      "expectedStatus": "idle",
+      "expectedRunningTools": [],
+      "expectedRunningAgents": []
+    },
+    {
+      "id": "session-start-clears-prior-crash",
+      "events": [
+        { "kind": "preToolUse", "toolId": "t-old", "toolRunning": true, "agentId": "a-old", "agentRunning": true },
+        { "kind": "sessionStart" }
+      ],
+      "expectedStatus": "working",
+      "expectedRunningTools": [],
+      "expectedRunningAgents": []
+    },
+    {
+      "id": "needs-input-holds-waiting",
+      "events": [
+        { "kind": "preToolUse", "toolId": "t1", "toolRunning": true },
+        { "kind": "other", "needsInput": true }
+      ],
+      "expectedStatus": "waiting",
+      "expectedRunningTools": ["t1"],
+      "expectedRunningAgents": []
+    },
+    {
+      "id": "post-waiting-tool-resumes-working",
+      "events": [
+        { "kind": "other", "needsInput": true },
+        { "kind": "preToolUse", "toolId": "t2", "toolRunning": true }
+      ],
+      "expectedStatus": "working",
+      "expectedRunningTools": ["t2"],
+      "expectedRunningAgents": []
+    },
+    {
+      "id": "tool-upsert-and-failure-completion",
+      "events": [
+        { "kind": "preToolUse", "toolId": "t1", "toolRunning": true },
+        { "kind": "preInvocation", "toolId": "t2", "toolRunning": true },
+        { "kind": "postToolUseFailure", "toolId": "t1", "toolRunning": false }
+      ],
+      "expectedStatus": "working",
+      "expectedRunningTools": ["t2"],
+      "expectedRunningAgents": []
+    },
+    {
+      "id": "subagent-stop-completes-agent",
+      "events": [
+        { "kind": "preToolUse", "agentId": "a1", "agentRunning": true },
+        { "kind": "subagentStop", "agentId": "a1", "agentRunning": false },
+        { "kind": "stop", "backgroundTasksRunning": false }
+      ],
+      "expectedStatus": "idle",
+      "expectedRunningTools": [],
+      "expectedRunningAgents": []
+    }
+  ]
+}

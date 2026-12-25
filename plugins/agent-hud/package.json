@@ -1,6 +1,6 @@
 {
   "name": "a-hud",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "One terminal HUD for Codex, Claude Code, Cursor and Antigravity",
   "keywords": [
     "agent",
@@ -47,7 +47,7 @@
     "check": "npm run build && node --test"
   },
   "devDependencies": {
-    "@agent-hud/provider": "0.3.1",
+    "@agent-hud/provider": "0.4.0",
     "@types/node": "^26.6.2",
     "esbuild": "^0.28.2",
     "get-east-asian-width": "^1.7.0",

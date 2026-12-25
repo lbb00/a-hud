@@ -320,8 +320,8 @@ import path2 from "node:path";
 // ../../packages/provider/dist/promotions/bundled.js
 var BUNDLED_PROMOTIONS = {
   "version": 1,
-  "updated": "2026-11-12",
-  "notes": `Shared promotional windows. Vendor campaigns appear in no host's status payload and change without notice, so they are maintained here by pull request instead of being hardcoded in the runtime. Clock times are UTC unless a window sets "timezone". DeepSeek's idle-hour pricing is permanent: Beijing weekdays (Monday to Friday) 09:00-12:00 and 14:00-18:00 are peak, and every other hour, weekends included, is idle at half price. Chinese statutory holidays are not modeled yet, so a holiday that falls on a weekday still reads as peak. The three idle-hour entries share "group": "deepseek-offpeak", so the countdown covers the whole continuous idle stretch instead of stopping at the end of whichever entry is open. See the README for the field reference.`,
+  "updated": "2026-12-25",
+  "notes": `Shared promotional windows. Vendor campaigns appear in no host's status payload and change without notice, so they are maintained here by pull request instead of being hardcoded in the runtime. Clock times are UTC unless a window sets "timezone". DeepSeek's idle-hour pricing is permanent: Beijing weekdays (Monday to Friday) 09:00-12:00 and 14:00-18:00 are peak, and every other hour, weekends included, is idle at half price. Chinese statutory holidays are not modeled yet, so a holiday that falls on a weekday still reads as peak. The three idle-hour entries share "group": "deepseek-offpeak", so the countdown covers the whole continuous idle stretch instead of stopping at the end of whichever entry is open. Claude's Holiday 2026 promotion grants 2x usage on eligible paid subscriptions (including Claude Code, excluding API billing and non-first-party routes) from 2026-12-21 11:00 PT through 2027-01-03 16:00 PT; its three entries share "group": "claude-holiday-2026". Note that endpoint routing alone cannot distinguish ANTHROPIC_API_KEY pay-as-you-go from subscription OAuth on api.anthropic.com; API-key users can hide these IDs in ~/.agent-hud/config.json. See the README for the field reference.`,
   "promotions": [
     {
       "id": "deepseek-offpeak-overnight",
@@ -366,6 +366,54 @@ var BUNDLED_PROMOTIONS = {
       ],
       "start": "00:00",
       "end": "00:00"
+    },
+    {
+      "id": "claude-holiday-2026-start",
+      "label": "2x",
+      "group": "claude-holiday-2026",
+      "platforms": [
+        "claude"
+      ],
+      "endpoints": [
+        "api.anthropic.com"
+      ],
+      "timezone": "America/Los_Angeles",
+      "from": "2026-12-21",
+      "until": "2026-12-21",
+      "start": "11:00",
+      "end": "00:00"
+    },
+    {
+      "id": "claude-holiday-2026-main",
+      "label": "2x",
+      "group": "claude-holiday-2026",
+      "platforms": [
+        "claude"
+      ],
+      "endpoints": [
+        "api.anthropic.com"
+      ],
+      "timezone": "America/Los_Angeles",
+      "from": "2026-12-22",
+      "until": "2027-01-02",
+      "start": "00:00",
+      "end": "00:00"
+    },
+    {
+      "id": "claude-holiday-2026-end",
+      "label": "2x",
+      "group": "claude-holiday-2026",
+      "platforms": [
+        "claude"
+      ],
+      "endpoints": [
+        "api.anthropic.com"
+      ],
+      "timezone": "America/Los_Angeles",
+      "from": "2027-01-03",
+      "until": "2027-01-03",
+      "start": "00:00",
+      "end": "16:00"
     }
   ]
 };
@@ -611,14 +659,48 @@ function occurrencesFor(window, now) {
   }
   return occurrences;
 }
+var MAX_CHAIN_STEPS = 64;
+function extendGroupRunEnd(windows, initialEnd) {
+  let end = initialEnd;
+  for (let step = 0; step < MAX_CHAIN_STEPS; step += 1) {
+    let nextEnd = end;
+    for (const window of windows) {
+      const bounds = windowBounds(window);
+      if (!bounds)
+        continue;
+      const base = scanBase(bounds.zone, end);
+      for (const offset of [-1, 0]) {
+        const occurrence = occurrenceOn(window, bounds, base, offset);
+        if (!occurrence || occurrence.startsAt > end || occurrence.endsAt <= end) {
+          continue;
+        }
+        if (bounds.startMinutes === bounds.endMinutes && !window.days) {
+          const until = civilDate(window.until);
+          if (!until)
+            return null;
+          const last = occurrenceOn(window, bounds, base, Math.round((until - base) / 864e5));
+          if (last && last.endsAt > nextEnd)
+            nextEnd = last.endsAt;
+        } else if (occurrence.endsAt > nextEnd) {
+          nextEnd = occurrence.endsAt;
+        }
+      }
+    }
+    if (nextEnd <= end)
+      return end;
+    end = nextEnd;
+  }
+  return end;
+}
 function runEnd(occurrences, active, now, options = {}) {
   let end = active.endsAt;
   for (const occurrence of occurrences) {
     if (occurrence.startsAt <= end && occurrence.endsAt > end)
       end = occurrence.endsAt;
   }
-  if (options.horizon === false)
-    return end;
+  if (options.horizon === false) {
+    return options.groupWindows?.length ? extendGroupRunEnd(options.groupWindows, end) : end;
+  }
   const bounds = windowBounds(active.window);
   if (!bounds)
     return end;
@@ -721,6 +803,14 @@ function normalizeWindow(value, index) {
       return null;
     window.endpoints = endpoints;
   }
+  if (raw.models !== void 0) {
+    if (!Array.isArray(raw.models))
+      return null;
+    const models = [...new Set(raw.models.map((entry) => safeText(entry, 64).toLowerCase()).filter(Boolean))];
+    if (!models.length)
+      return null;
+    window.models = models;
+  }
   if (raw.days !== void 0) {
     const days = normalizeDays(raw.days);
     if (!days)
@@ -803,13 +893,14 @@ function readPromotionWindows(env = process.env) {
 function resolvePromotion(windows, options = {}) {
   const now = options.now ?? Math.floor(Date.now() / 1e3);
   const endpoint = endpointHost(options.endpoint);
+  const model = safeText(options.model, 128).toLowerCase();
   const applicable = windows.filter((window) => (!window.platforms?.length || !options.platform || window.platforms.includes(options.platform)) && // An unstated platform is a caller that did not narrow the question; an
-  // unstated endpoint is a caller that cannot tell which API it is billed
-  // on, and that is the one case a per-endpoint campaign must not survive.
-  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)));
+  // unstated endpoint or model is a caller that cannot tell which API or
+  // model pool is billed, and scoped campaigns must not survive that.
+  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)) && (!window.models?.length || model !== "" && window.models.some((pattern) => model.includes(pattern.toLowerCase()))));
   const occurrencesByWindow = /* @__PURE__ */ new Map();
   const byGroup = /* @__PURE__ */ new Map();
-  const groupSize = /* @__PURE__ */ new Map();
+  const groupWindows = /* @__PURE__ */ new Map();
   for (const window of applicable) {
     const occurrences = occurrencesFor(window, now);
     occurrencesByWindow.set(window, occurrences);
@@ -819,7 +910,11 @@ function resolvePromotion(windows, options = {}) {
       bucket.push(...occurrences);
     else
       byGroup.set(key, [...occurrences]);
-    groupSize.set(key, (groupSize.get(key) ?? 0) + 1);
+    const members = groupWindows.get(key);
+    if (members)
+      members.push(window);
+    else
+      groupWindows.set(key, [window]);
   }
   for (const bucket of byGroup.values()) {
     bucket.sort((left, right) => left.startsAt - right.startsAt);
@@ -830,17 +925,15 @@ function resolvePromotion(windows, options = {}) {
     for (const occurrence of occurrences) {
       if (occurrence.startsAt <= now && now < occurrence.endsAt) {
         const key = window.group === void 0 ? window : `group:${window.group}`;
+        const members = groupWindows.get(key) ?? [window];
         return {
           id: window.id,
           label: window.label,
           active: true,
-          changesAt: runEnd(
-            byGroup.get(key) ?? occurrences,
-            occurrence,
-            now,
-            // Only a group of one can trust the single-window horizon tail.
-            { horizon: (groupSize.get(key) ?? 1) === 1 }
-          )
+          changesAt: runEnd(byGroup.get(key) ?? occurrences, occurrence, now, {
+            horizon: members.length === 1,
+            groupWindows: members.length > 1 ? members : void 0
+          })
         };
       }
       if (occurrence.startsAt > now && (!pending || occurrence.startsAt < pending.startsAt)) {
@@ -1663,7 +1756,7 @@ function antigravityQuota(input, model, observedAt) {
         ...resetAt == null ? {} : { resetAt },
         ...group == null ? {} : { group }
       },
-      ...resetAt != null && groupOrder === 0 ? { reset: { label, resetAt } } : {}
+      ...resetAt != null ? { reset: { label, resetAt, ...group == null ? {} : { group } } } : {}
     });
   }
   items.sort((a, b) => a.groupOrder - b.groupOrder || a.order - b.order);
@@ -2535,7 +2628,7 @@ function snapshotFromAntigravity(facts, fallbackGit = null, promotion = null) {
 }
 
 // src/promotions-cli.ts
-function promotions(platform, endpoint) {
+function promotions(platform, endpoint, model) {
   const sources = promotionSources();
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   process.stdout.write(`config: ${resolveConfigPath()}
@@ -2548,8 +2641,10 @@ function promotions(platform, endpoint) {
 `);
   const normalizedEndpoint = endpoint === void 0 ? void 0 : endpointHost(endpoint);
   const endpointFilter = endpoint === void 0 ? "not provided (endpoint-scoped windows excluded)" : normalizedEndpoint || "invalid";
+  const sanitizedModel = model === void 0 ? void 0 : safeText(model, 128);
+  const modelFilter = sanitizedModel === void 0 ? "" : `; model ${sanitizedModel || "empty"}`;
   process.stdout.write(
-    `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}
+    `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}${modelFilter}
 `
   );
   const windows = [...sources.local, ...sources.shared];
@@ -2558,7 +2653,7 @@ function promotions(platform, endpoint) {
   }
   for (const window of sources.local) describe(window, "local");
   for (const window of sources.shared) describe(window, "shared");
-  const status = resolvePromotion(windows, { platform, endpoint });
+  const status = resolvePromotion(windows, { platform, endpoint, model });
   process.stdout.write(
     status === null ? "now: no window active or upcoming\n" : status.changesAt === null ? `now: ${status.id} active, no end date
 ` : `now: ${status.id} ${status.active ? "active until" : "starts"} ${localTime(status.changesAt)}
@@ -2580,6 +2675,7 @@ function describe(window, origin) {
     window.timezone || "UTC",
     window.platforms?.join(",") || "all hosts",
     window.endpoints?.join(",") || "",
+    window.models ? `models ${window.models.join(",")}` : "",
     window.group ? `group ${window.group}` : "",
     window.days ? `days ${window.days.join(",")}` : "",
     window.from || window.until ? `${window.from || "\u2026"}..${window.until || "\u2026"}` : ""
@@ -2603,6 +2699,132 @@ function localTime(epochSeconds) {
 // src/render.ts
 import os5 from "node:os";
 import path11 from "node:path";
+
+// src/render-quota.ts
+var IMPLICIT_QUOTA_LABELS = /* @__PURE__ */ new Set(["5h", "7d", "1d"]);
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+function warningTone(value, yellowAt, redAt) {
+  if (!isFiniteNumber(value)) return null;
+  if (value >= redAt) return "red";
+  if (value >= yellowAt) return "yellow";
+  return null;
+}
+function severityRank(severity) {
+  return severity === "red" ? 2 : severity === "yellow" ? 1 : 0;
+}
+function worseSeverity(left, right) {
+  return severityRank(right) > severityRank(left) ? right : left;
+}
+function severityTone(severity) {
+  return severity === "plain" ? null : severity;
+}
+function toEpochSeconds(value) {
+  if (value == null || value === "") return null;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) {
+    return numeric < 1e10 ? numeric : numeric / 1e3;
+  }
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed / 1e3 : null;
+}
+function formatReset(value, includeWeekday = false) {
+  if (value == null || value === "") return "";
+  const epoch = toEpochSeconds(value);
+  if (epoch == null) return "";
+  const date = new Date(epoch * 1e3);
+  if (Number.isNaN(date.getTime())) return "";
+  const hhmm = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).format(date);
+  if (!includeWeekday || date.toDateString() === (/* @__PURE__ */ new Date()).toDateString()) return hhmm;
+  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(date);
+  return `${weekday}${hhmm}`;
+}
+function groupByPool(items) {
+  const groups = [];
+  for (const item of items) {
+    const name = item.group || "";
+    const current = groups.find((entry) => entry.name === name);
+    if (current) current.items.push(item);
+    else groups.push({ name, items: [item] });
+  }
+  return groups;
+}
+function windowSeverity(limit, now) {
+  let severity = warningTone(
+    Math.floor(limit.percent),
+    HUD_DESIGN.warning.quotaUsage.yellow,
+    HUD_DESIGN.warning.quotaUsage.red
+  ) || "plain";
+  const reset = toEpochSeconds(limit.resetAt);
+  const windowSeconds = limit.windowSeconds;
+  if (Math.floor(limit.percent) < HUD_DESIGN.quota.paceNoiseFloorUsage || reset == null || !windowSeconds) return severity;
+  const remaining = Math.max(1, Math.min(windowSeconds, reset - now));
+  const elapsed = windowSeconds - remaining;
+  if (elapsed < windowSeconds * HUD_DESIGN.quota.paceNoiseFloorFraction) return severity;
+  const projected = Math.floor(limit.percent) * windowSeconds / elapsed;
+  const pace = warningTone(
+    projected,
+    HUD_DESIGN.warning.quotaPace.yellow,
+    HUD_DESIGN.warning.quotaPace.red
+  ) || "plain";
+  return worseSeverity(severity, pace);
+}
+function quotaSeverity(snapshot, now = snapshot.observedAt) {
+  let binding = snapshot.limits[0];
+  for (const limit of snapshot.limits) {
+    if (!binding || Math.floor(limit.percent) > Math.floor(binding.percent)) {
+      binding = limit;
+    }
+  }
+  return binding ? windowSeverity(binding, now) : "plain";
+}
+function renderQuota(snapshot, colorize) {
+  const { limits } = snapshot;
+  if (limits.some((limit) => Boolean(limit.group))) {
+    const rendered = groupByPool(limits).map((group) => {
+      const parts2 = group.items.map((limit) => colorize(
+        `${Math.floor(limit.percent)}%`,
+        severityTone(windowSeverity(limit, snapshot.observedAt))
+      ));
+      return `${group.name}${parts2.join("/")}`;
+    });
+    return `#${rendered.join(" ")}`;
+  }
+  if (limits.every((limit) => IMPLICIT_QUOTA_LABELS.has(limit.label))) {
+    const text = `#${limits.map((limit) => `${Math.floor(limit.percent)}%`).join("/")}`;
+    return colorize(text, severityTone(quotaSeverity(snapshot)));
+  }
+  const parts = limits.map((limit) => colorize(
+    `${Math.floor(limit.percent)}%`,
+    warningTone(
+      Math.floor(limit.percent),
+      HUD_DESIGN.warning.quotaUsage.yellow,
+      HUD_DESIGN.warning.quotaUsage.red
+    )
+  ));
+  return `#${parts.join("/")}`;
+}
+function renderResets(snapshot) {
+  const resets = snapshot.resets || [];
+  if (!resets.length) return "";
+  const formattedEntries = resets.map((reset) => ({
+    group: reset.group,
+    text: formatReset(reset.resetAt, reset.label === "7d")
+  })).filter((entry) => Boolean(entry.text));
+  if (!formattedEntries.length) return "";
+  if (formattedEntries.some((entry) => Boolean(entry.group))) {
+    const rendered = groupByPool(formattedEntries).map(
+      (group) => `${group.name}${group.items.map((entry) => entry.text).join("/")}`
+    );
+    return `\u21BB${rendered.join(" ")}`;
+  }
+  return `\u21BB${formattedEntries.map((entry) => entry.text).join("/")}`;
+}
 
 // ../../node_modules/get-east-asian-width/lookup-data.js
 var ambiguousMinimalCodePoint = 161;
@@ -2823,7 +3045,7 @@ var PALETTE = {
   yellow: "\x1B[33m",
   red: "\x1B[31m"
 };
-function isFiniteNumber(value) {
+function isFiniteNumber2(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
 function paint(name, text, colors) {
@@ -2837,7 +3059,7 @@ function displayText(value) {
   return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u001b]/g, "") : "";
 }
 function toneFor(value, yellowAt, redAt) {
-  if (!isFiniteNumber(value)) return null;
+  if (!isFiniteNumber2(value)) return null;
   if (value >= redAt) return "red";
   if (value >= yellowAt) return "yellow";
   return null;
@@ -2845,17 +3067,8 @@ function toneFor(value, yellowAt, redAt) {
 function signal(value, tone, colors) {
   return tone ? paint(tone, value, colors) : value;
 }
-function severityTone(severity) {
+function severityTone2(severity) {
   return severity && severity !== "plain" ? severity : null;
-}
-function severityRank(severity) {
-  return severity === "red" ? 2 : severity === "yellow" ? 1 : 0;
-}
-function worseSeverity(left, right) {
-  return severityRank(right) > severityRank(left) ? right : left;
-}
-function toneSeverity(tone) {
-  return tone || "plain";
 }
 function more(hidden, colors) {
   return hidden > 0 ? paint("dim", `+${hidden} more`, colors) : null;
@@ -2908,30 +3121,6 @@ function statusLine(status, colors) {
 function shortEffort(effort) {
   return { low: "L", medium: "M", high: "H", xhigh: "XH", max: "MAX" }[effort] || effort;
 }
-function toEpochSeconds(value) {
-  if (value == null || value === "") return null;
-  const numeric = Number(value);
-  if (Number.isFinite(numeric)) {
-    return numeric < 1e10 ? numeric : numeric / 1e3;
-  }
-  const parsed = Date.parse(String(value));
-  return Number.isFinite(parsed) ? parsed / 1e3 : null;
-}
-function formatReset(value, includeWeekday = false) {
-  if (value == null || value === "") return "";
-  const epoch = toEpochSeconds(value);
-  if (epoch == null) return "";
-  const date = new Date(epoch * 1e3);
-  if (Number.isNaN(date.getTime())) return "";
-  const hhmm = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(date);
-  if (!includeWeekday || date.toDateString() === (/* @__PURE__ */ new Date()).toDateString()) return hhmm;
-  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(date);
-  return `${weekday}${hhmm}`;
-}
 function compactDuration(seconds) {
   const total = Math.max(0, Math.floor(seconds));
   const days = Math.floor(total / 86400);
@@ -2943,7 +3132,7 @@ function compactDuration(seconds) {
 }
 function promotionToken(snapshot, colors) {
   const promotion = snapshot.promotion;
-  const now = isFiniteNumber(snapshot.observedAt) && snapshot.observedAt > 0 ? snapshot.observedAt : Date.now() / 1e3;
+  const now = isFiniteNumber2(snapshot.observedAt) && snapshot.observedAt > 0 ? snapshot.observedAt : Date.now() / 1e3;
   const text = promotionText(promotion, now);
   if (!text) return "";
   return promotion?.active ? paint("green", text, colors) : text;
@@ -2952,12 +3141,12 @@ function promotionText(promotion, now) {
   if (!promotion) return "";
   const label = displayText(promotion.label).slice(0, 8);
   if (promotion.changesAt === null) return promotion.active ? `%${label}` : "";
-  if (!isFiniteNumber(promotion.changesAt)) return "";
+  if (!isFiniteNumber2(promotion.changesAt)) return "";
   const time = compactDuration(promotion.changesAt - now);
   return `%${label}${label ? " " : ""}${promotion.active ? "" : "\u2191"}${time}`;
 }
 function compactTokens(value) {
-  if (!isFiniteNumber(value)) return "";
+  if (!isFiniteNumber2(value)) return "";
   return value >= 1e3 ? `${Math.floor(value / 1e3)}k` : `${Math.floor(value)}`;
 }
 function displayPath(cwd) {
@@ -2966,89 +3155,19 @@ function displayPath(cwd) {
   if (cwd.startsWith(`${home}${path11.sep}`)) return `~/${cwd.slice(home.length + 1)}`;
   return cwd;
 }
-function windowSeverity(limit, now) {
-  let severity = toneSeverity(toneFor(
-    Math.floor(limit.percent),
-    HUD_DESIGN.warning.quotaUsage.yellow,
-    HUD_DESIGN.warning.quotaUsage.red
-  ));
-  const reset = toEpochSeconds(limit.resetAt);
-  const windowSeconds = limit.windowSeconds;
-  if (Math.floor(limit.percent) < HUD_DESIGN.quota.paceNoiseFloorUsage || reset == null || !windowSeconds) return severity;
-  const remaining = Math.max(1, Math.min(windowSeconds, reset - now));
-  const elapsed = windowSeconds - remaining;
-  if (elapsed < windowSeconds * HUD_DESIGN.quota.paceNoiseFloorFraction) return severity;
-  const projected = Math.floor(limit.percent) * windowSeconds / elapsed;
-  const pace = toneFor(
-    projected,
-    HUD_DESIGN.warning.quotaPace.yellow,
-    HUD_DESIGN.warning.quotaPace.red
-  );
-  return worseSeverity(severity, toneSeverity(pace));
-}
-function quotaSeverity(snapshot, now = snapshot.observedAt) {
-  let binding = snapshot.limits[0];
-  for (const limit of snapshot.limits) {
-    if (!binding || Math.floor(limit.percent) > Math.floor(binding.percent)) {
-      binding = limit;
-    }
-  }
-  return binding ? windowSeverity(binding, now) : "plain";
-}
-var IMPLICIT_QUOTA_LABELS = /* @__PURE__ */ new Set(["5h", "7d", "1d"]);
-function quotaTone(percent2) {
-  return toneFor(
-    Math.floor(percent2),
-    HUD_DESIGN.warning.quotaUsage.yellow,
-    HUD_DESIGN.warning.quotaUsage.red
-  );
-}
-function renderQuota(snapshot, colors) {
-  const { limits } = snapshot;
-  const hasGroups = limits.some((limit) => Boolean(limit.group));
-  if (hasGroups) {
-    const groups = [];
-    for (const limit of limits) {
-      const name = limit.group || "";
-      const current = groups.find((entry) => entry.name === name);
-      if (current) current.items.push(limit);
-      else groups.push({ name, items: [limit] });
-    }
-    const rendered = groups.map((group) => {
-      const parts2 = group.items.map((limit) => signal(
-        `${Math.floor(limit.percent)}%`,
-        severityTone(windowSeverity(limit, snapshot.observedAt)),
-        colors
-      ));
-      return `${group.name}${parts2.join("/")}`;
-    });
-    return `#${rendered.join(" ")}`;
-  }
-  const implicit = limits.every((limit) => IMPLICIT_QUOTA_LABELS.has(limit.label));
-  if (implicit) {
-    const text = `#${limits.map((limit) => `${Math.floor(limit.percent)}%`).join("/")}`;
-    return signal(text, severityTone(quotaSeverity(snapshot)), colors);
-  }
-  const parts = limits.map((limit) => signal(
-    `${Math.floor(limit.percent)}%`,
-    quotaTone(limit.percent),
-    colors
-  ));
-  return `#${parts.join("/")}`;
-}
 function renderSnapshot(snapshot, options = {}) {
   const colors = options.colors ?? !process.env.NO_COLOR;
   const columns = options.width || Number(process.env.COLUMNS) || 0;
   const separator = paint("dim", " | ", colors);
   const line1 = [];
   const model = displayText(snapshot.model).replace(/\s+\([^)]*\)$/, "");
-  if (model) line1.push(signal(model, severityTone(snapshot.modelSeverity), colors));
+  if (model) line1.push(signal(model, severityTone2(snapshot.modelSeverity), colors));
   const effort = displayText(snapshot.effort).slice(0, 16);
   if (effort) {
     const effortTone = effort === "high" ? "yellow" : ["xhigh", "max"].includes(effort) ? "red" : null;
     line1.push(signal(shortEffort(effort), effortTone, colors));
   }
-  if (isFiniteNumber(snapshot.totalInput) && isFiniteNumber(snapshot.contextSize) && snapshot.contextSize > 0) {
+  if (isFiniteNumber2(snapshot.totalInput) && isFiniteNumber2(snapshot.contextSize) && snapshot.contextSize > 0) {
     const pressure = snapshot.totalInput * (snapshot.turns || 0);
     const pressureTone = toneFor(
       pressure,
@@ -3061,7 +3180,7 @@ function renderSnapshot(snapshot, options = {}) {
       HUD_DESIGN.warning.contextFullness.red
     );
     const token = signal(compactTokens(snapshot.totalInput), pressureTone, colors);
-    const pct = isFiniteNumber(snapshot.context) ? signal(`/${Math.floor(snapshot.context)}%`, fullnessTone, colors) : "";
+    const pct = isFiniteNumber2(snapshot.context) ? signal(`/${Math.floor(snapshot.context)}%`, fullnessTone, colors) : "";
     const turns = snapshot.turns > 0 ? signal(` ${snapshot.turns}t`, pressureTone, colors) : "";
     line1.push(`${token}${pct}${turns}`);
   }
@@ -3077,18 +3196,18 @@ function renderSnapshot(snapshot, options = {}) {
     }
   }
   if (snapshot.limits.length) {
-    line1.push(renderQuota(snapshot, colors));
+    line1.push(renderQuota(snapshot, (value, tone) => signal(value, tone, colors)));
   }
-  const resets = (snapshot.resets || []).map((reset) => formatReset(reset.resetAt, reset.label === "7d")).filter(Boolean);
-  if (resets.length) {
-    line1.push(`\u21BB${resets.join("/")}`);
+  const resets = renderResets(snapshot);
+  if (resets) {
+    line1.push(resets);
   }
   const promotion = promotionToken(snapshot, colors);
   if (promotion) line1.push(promotion);
   const lines = [];
   if (line1.length) lines.push(line1.join(separator));
   const line2 = [];
-  if (isFiniteNumber(snapshot.cost) && snapshot.cost > 0) {
+  if (isFiniteNumber2(snapshot.cost) && snapshot.cost > 0) {
     line2.push(signal(
       `$${snapshot.cost.toFixed(2)}`,
       toneFor(
@@ -3123,8 +3242,8 @@ function renderSnapshot(snapshot, options = {}) {
     ].join("");
     line3.push(paint("dim", ` ${ref}${suffix}`, colors));
   }
-  const added = isFiniteNumber(snapshot.linesAdded) ? Math.floor(snapshot.linesAdded) : 0;
-  const removed = isFiniteNumber(snapshot.linesRemoved) ? Math.floor(snapshot.linesRemoved) : 0;
+  const added = isFiniteNumber2(snapshot.linesAdded) ? Math.floor(snapshot.linesAdded) : 0;
+  const removed = isFiniteNumber2(snapshot.linesRemoved) ? Math.floor(snapshot.linesRemoved) : 0;
   if (added > 0 || removed > 0) line3.push(paint("dim", `+${added}/-${removed}`, colors));
   if (snapshot.cwd) {
     const designMaximum = columns ? Math.max(
@@ -3586,10 +3705,11 @@ async function statusline() {
   };
   if (isAntigravity) {
     const host = input;
+    const facts2 = normalizeAntigravityStatus(host, state);
     const snapshot2 = snapshotFromAntigravity(
-      normalizeAntigravityStatus(host, state),
+      facts2,
       host.vcs ? null : readGit(cwd),
-      currentPromotion({ platform: "antigravity" })
+      currentPromotion({ platform: "antigravity", model: facts2.model })
     );
     printStatusline(renderSnapshot(snapshot2, {
       activity: false,
@@ -3601,10 +3721,11 @@ async function statusline() {
     const host = input;
     const plan = await readCursorPlanUsage();
     if (plan.stale) await spawnCursorUsageRefresh(CLI_PATH2);
+    const facts2 = normalizeCursorStatus(host, state, void 0, plan.usage);
     const snapshot2 = snapshotFromCursor(
-      normalizeCursorStatus(host, state, void 0, plan.usage),
+      facts2,
       readGit(cwd),
-      currentPromotion({ platform: "cursor" })
+      currentPromotion({ platform: "cursor", model: facts2.model })
     );
     printStatusline(renderSnapshot(snapshot2, {
       activity: false,
@@ -3627,7 +3748,7 @@ async function statusline() {
   const snapshot = snapshotFromClaude(
     facts,
     readGit(cwd),
-    currentPromotion({ platform: "claude", endpoint })
+    currentPromotion({ platform: "claude", endpoint, model: facts.model })
   );
   printStatusline(renderSnapshot(snapshot, { activity: false }));
 }
@@ -3698,7 +3819,7 @@ async function currentSnapshot(args, git = getGitStatus) {
   return snapshotFromState(
     state,
     git(state.cwd || cwd),
-    currentPromotion({ platform: state.platform })
+    currentPromotion({ platform: state.platform, model: state.model })
   );
 }
 async function renderCurrent(args, git = getGitStatus) {
@@ -3850,7 +3971,7 @@ Usage:
   agent-hud setup all
   agent-hud demo
   agent-hud promotions [--platform claude|codex|cursor|antigravity|pi]
-                       [--endpoint URL]
+                       [--endpoint URL] [--model NAME]
                                      inspect configured promotional windows
 
 Environment:
@@ -3869,7 +3990,11 @@ async function main(argv = process2.argv.slice(2)) {
   if (command === "setup") return setup(args);
   if (command === "demo") return demo();
   if (command === "promotions") {
-    return promotions(hookPlatform(args), valueAfter(args, "--endpoint") ?? void 0);
+    return promotions(
+      hookPlatform(args),
+      valueAfter(args, "--endpoint") ?? void 0,
+      valueAfter(args, "--model") ?? void 0
+    );
   }
   if (command === "refresh-health") return refreshHealthCommand(args);
   if (command === "refresh-cursor-usage") return refreshCursorUsageCommand(args);

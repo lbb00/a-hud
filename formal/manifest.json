@@ -1,0 +1,25 @@
+{
+  "description": "SHA-256 fingerprints of TypeScript source files mirrored by formal specifications. Update only after reviewing the corresponding Lean/SMT spec.",
+  "sources": [
+    {
+      "file": "packages/provider/src/promotions/clock.ts",
+      "spec": "formal/lean/Promotions.lean",
+      "sha256": "0456aa7ee1edeff000c5386549e337e017e31a2593d1cba69784f26fc87a0493"
+    },
+    {
+      "file": "packages/provider/src/promotions.ts",
+      "spec": "formal/lean/Promotions.lean",
+      "sha256": "407f88d119f815caec43c925ed2ce5f1c03654dbaf4a98f127d41c2b7f25039a"
+    },
+    {
+      "file": "packages/provider/src/store.ts",
+      "spec": "formal/lean/Lifecycle.lean",
+      "sha256": "c19969b7d1be2f0b9e8e42a79e6e6bbbec66bb7b1cf50e539243454e733e5280"
+    },
+    {
+      "file": "packages/provider/src/io.ts",
+      "spec": "formal/smt/hygiene_lock_toctou.smt2",
+      "sha256": "77b0e4fed64d5c7b02bba527225e5428a94786292daecda01cd731845986fc2f"
+    }
+  ]
+}

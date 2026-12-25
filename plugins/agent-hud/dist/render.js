@@ -61,6 +61,132 @@ function healthSeverity(indicator) {
   return "plain";
 }
 
+// src/render-quota.ts
+var IMPLICIT_QUOTA_LABELS = /* @__PURE__ */ new Set(["5h", "7d", "1d"]);
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+function warningTone(value, yellowAt, redAt) {
+  if (!isFiniteNumber(value)) return null;
+  if (value >= redAt) return "red";
+  if (value >= yellowAt) return "yellow";
+  return null;
+}
+function severityRank(severity) {
+  return severity === "red" ? 2 : severity === "yellow" ? 1 : 0;
+}
+function worseSeverity(left, right) {
+  return severityRank(right) > severityRank(left) ? right : left;
+}
+function severityTone(severity) {
+  return severity === "plain" ? null : severity;
+}
+function toEpochSeconds(value) {
+  if (value == null || value === "") return null;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) {
+    return numeric < 1e10 ? numeric : numeric / 1e3;
+  }
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed / 1e3 : null;
+}
+function formatReset(value, includeWeekday = false) {
+  if (value == null || value === "") return "";
+  const epoch = toEpochSeconds(value);
+  if (epoch == null) return "";
+  const date = new Date(epoch * 1e3);
+  if (Number.isNaN(date.getTime())) return "";
+  const hhmm = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).format(date);
+  if (!includeWeekday || date.toDateString() === (/* @__PURE__ */ new Date()).toDateString()) return hhmm;
+  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(date);
+  return `${weekday}${hhmm}`;
+}
+function groupByPool(items) {
+  const groups = [];
+  for (const item of items) {
+    const name = item.group || "";
+    const current = groups.find((entry) => entry.name === name);
+    if (current) current.items.push(item);
+    else groups.push({ name, items: [item] });
+  }
+  return groups;
+}
+function windowSeverity(limit, now) {
+  let severity = warningTone(
+    Math.floor(limit.percent),
+    HUD_DESIGN.warning.quotaUsage.yellow,
+    HUD_DESIGN.warning.quotaUsage.red
+  ) || "plain";
+  const reset = toEpochSeconds(limit.resetAt);
+  const windowSeconds = limit.windowSeconds;
+  if (Math.floor(limit.percent) < HUD_DESIGN.quota.paceNoiseFloorUsage || reset == null || !windowSeconds) return severity;
+  const remaining = Math.max(1, Math.min(windowSeconds, reset - now));
+  const elapsed = windowSeconds - remaining;
+  if (elapsed < windowSeconds * HUD_DESIGN.quota.paceNoiseFloorFraction) return severity;
+  const projected = Math.floor(limit.percent) * windowSeconds / elapsed;
+  const pace = warningTone(
+    projected,
+    HUD_DESIGN.warning.quotaPace.yellow,
+    HUD_DESIGN.warning.quotaPace.red
+  ) || "plain";
+  return worseSeverity(severity, pace);
+}
+function quotaSeverity(snapshot, now = snapshot.observedAt) {
+  let binding = snapshot.limits[0];
+  for (const limit of snapshot.limits) {
+    if (!binding || Math.floor(limit.percent) > Math.floor(binding.percent)) {
+      binding = limit;
+    }
+  }
+  return binding ? windowSeverity(binding, now) : "plain";
+}
+function renderQuota(snapshot, colorize) {
+  const { limits } = snapshot;
+  if (limits.some((limit) => Boolean(limit.group))) {
+    const rendered = groupByPool(limits).map((group) => {
+      const parts2 = group.items.map((limit) => colorize(
+        `${Math.floor(limit.percent)}%`,
+        severityTone(windowSeverity(limit, snapshot.observedAt))
+      ));
+      return `${group.name}${parts2.join("/")}`;
+    });
+    return `#${rendered.join(" ")}`;
+  }
+  if (limits.every((limit) => IMPLICIT_QUOTA_LABELS.has(limit.label))) {
+    const text = `#${limits.map((limit) => `${Math.floor(limit.percent)}%`).join("/")}`;
+    return colorize(text, severityTone(quotaSeverity(snapshot)));
+  }
+  const parts = limits.map((limit) => colorize(
+    `${Math.floor(limit.percent)}%`,
+    warningTone(
+      Math.floor(limit.percent),
+      HUD_DESIGN.warning.quotaUsage.yellow,
+      HUD_DESIGN.warning.quotaUsage.red
+    )
+  ));
+  return `#${parts.join("/")}`;
+}
+function renderResets(snapshot) {
+  const resets = snapshot.resets || [];
+  if (!resets.length) return "";
+  const formattedEntries = resets.map((reset) => ({
+    group: reset.group,
+    text: formatReset(reset.resetAt, reset.label === "7d")
+  })).filter((entry) => Boolean(entry.text));
+  if (!formattedEntries.length) return "";
+  if (formattedEntries.some((entry) => Boolean(entry.group))) {
+    const rendered = groupByPool(formattedEntries).map(
+      (group) => `${group.name}${group.items.map((entry) => entry.text).join("/")}`
+    );
+    return `\u21BB${rendered.join(" ")}`;
+  }
+  return `\u21BB${formattedEntries.map((entry) => entry.text).join("/")}`;
+}
+
 // ../../node_modules/get-east-asian-width/lookup-data.js
 var ambiguousMinimalCodePoint = 161;
 var ambiguousMaximumCodePoint = 1114109;
@@ -280,7 +406,7 @@ var PALETTE = {
   yellow: "\x1B[33m",
   red: "\x1B[31m"
 };
-function isFiniteNumber(value) {
+function isFiniteNumber2(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
 function paint(name, text, colors) {
@@ -297,7 +423,7 @@ function visibleLength(text) {
   return terminalWidth(text);
 }
 function toneFor(value, yellowAt, redAt) {
-  if (!isFiniteNumber(value)) return null;
+  if (!isFiniteNumber2(value)) return null;
   if (value >= redAt) return "red";
   if (value >= yellowAt) return "yellow";
   return null;
@@ -305,17 +431,8 @@ function toneFor(value, yellowAt, redAt) {
 function signal(value, tone, colors) {
   return tone ? paint(tone, value, colors) : value;
 }
-function severityTone(severity) {
+function severityTone2(severity) {
   return severity && severity !== "plain" ? severity : null;
-}
-function severityRank(severity) {
-  return severity === "red" ? 2 : severity === "yellow" ? 1 : 0;
-}
-function worseSeverity(left, right) {
-  return severityRank(right) > severityRank(left) ? right : left;
-}
-function toneSeverity(tone) {
-  return tone || "plain";
 }
 function more(hidden, colors) {
   return hidden > 0 ? paint("dim", `+${hidden} more`, colors) : null;
@@ -368,30 +485,6 @@ function statusLine(status, colors) {
 function shortEffort(effort) {
   return { low: "L", medium: "M", high: "H", xhigh: "XH", max: "MAX" }[effort] || effort;
 }
-function toEpochSeconds(value) {
-  if (value == null || value === "") return null;
-  const numeric = Number(value);
-  if (Number.isFinite(numeric)) {
-    return numeric < 1e10 ? numeric : numeric / 1e3;
-  }
-  const parsed = Date.parse(String(value));
-  return Number.isFinite(parsed) ? parsed / 1e3 : null;
-}
-function formatReset(value, includeWeekday = false) {
-  if (value == null || value === "") return "";
-  const epoch = toEpochSeconds(value);
-  if (epoch == null) return "";
-  const date = new Date(epoch * 1e3);
-  if (Number.isNaN(date.getTime())) return "";
-  const hhmm = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(date);
-  if (!includeWeekday || date.toDateString() === (/* @__PURE__ */ new Date()).toDateString()) return hhmm;
-  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(date);
-  return `${weekday}${hhmm}`;
-}
 function compactDuration(seconds) {
   const total = Math.max(0, Math.floor(seconds));
   const days = Math.floor(total / 86400);
@@ -403,7 +496,7 @@ function compactDuration(seconds) {
 }
 function promotionToken(snapshot, colors) {
   const promotion = snapshot.promotion;
-  const now = isFiniteNumber(snapshot.observedAt) && snapshot.observedAt > 0 ? snapshot.observedAt : Date.now() / 1e3;
+  const now = isFiniteNumber2(snapshot.observedAt) && snapshot.observedAt > 0 ? snapshot.observedAt : Date.now() / 1e3;
   const text = promotionText(promotion, now);
   if (!text) return "";
   return promotion?.active ? paint("green", text, colors) : text;
@@ -412,7 +505,7 @@ function promotionText(promotion, now) {
   if (!promotion) return "";
   const label = displayText(promotion.label).slice(0, 8);
   if (promotion.changesAt === null) return promotion.active ? `%${label}` : "";
-  if (!isFiniteNumber(promotion.changesAt)) return "";
+  if (!isFiniteNumber2(promotion.changesAt)) return "";
   const time = compactDuration(promotion.changesAt - now);
   return `%${label}${label ? " " : ""}${promotion.active ? "" : "\u2191"}${time}`;
 }
@@ -421,7 +514,7 @@ function incidentText(indicator, label) {
   return `!${displayText(label).slice(0, 12)}`;
 }
 function compactTokens(value) {
-  if (!isFiniteNumber(value)) return "";
+  if (!isFiniteNumber2(value)) return "";
   return value >= 1e3 ? `${Math.floor(value / 1e3)}k` : `${Math.floor(value)}`;
 }
 function displayPath(cwd) {
@@ -430,89 +523,19 @@ function displayPath(cwd) {
   if (cwd.startsWith(`${home}${path.sep}`)) return `~/${cwd.slice(home.length + 1)}`;
   return cwd;
 }
-function windowSeverity(limit, now) {
-  let severity = toneSeverity(toneFor(
-    Math.floor(limit.percent),
-    HUD_DESIGN.warning.quotaUsage.yellow,
-    HUD_DESIGN.warning.quotaUsage.red
-  ));
-  const reset = toEpochSeconds(limit.resetAt);
-  const windowSeconds = limit.windowSeconds;
-  if (Math.floor(limit.percent) < HUD_DESIGN.quota.paceNoiseFloorUsage || reset == null || !windowSeconds) return severity;
-  const remaining = Math.max(1, Math.min(windowSeconds, reset - now));
-  const elapsed = windowSeconds - remaining;
-  if (elapsed < windowSeconds * HUD_DESIGN.quota.paceNoiseFloorFraction) return severity;
-  const projected = Math.floor(limit.percent) * windowSeconds / elapsed;
-  const pace = toneFor(
-    projected,
-    HUD_DESIGN.warning.quotaPace.yellow,
-    HUD_DESIGN.warning.quotaPace.red
-  );
-  return worseSeverity(severity, toneSeverity(pace));
-}
-function quotaSeverity(snapshot, now = snapshot.observedAt) {
-  let binding = snapshot.limits[0];
-  for (const limit of snapshot.limits) {
-    if (!binding || Math.floor(limit.percent) > Math.floor(binding.percent)) {
-      binding = limit;
-    }
-  }
-  return binding ? windowSeverity(binding, now) : "plain";
-}
-var IMPLICIT_QUOTA_LABELS = /* @__PURE__ */ new Set(["5h", "7d", "1d"]);
-function quotaTone(percent) {
-  return toneFor(
-    Math.floor(percent),
-    HUD_DESIGN.warning.quotaUsage.yellow,
-    HUD_DESIGN.warning.quotaUsage.red
-  );
-}
-function renderQuota(snapshot, colors) {
-  const { limits } = snapshot;
-  const hasGroups = limits.some((limit) => Boolean(limit.group));
-  if (hasGroups) {
-    const groups = [];
-    for (const limit of limits) {
-      const name = limit.group || "";
-      const current = groups.find((entry) => entry.name === name);
-      if (current) current.items.push(limit);
-      else groups.push({ name, items: [limit] });
-    }
-    const rendered = groups.map((group) => {
-      const parts2 = group.items.map((limit) => signal(
-        `${Math.floor(limit.percent)}%`,
-        severityTone(windowSeverity(limit, snapshot.observedAt)),
-        colors
-      ));
-      return `${group.name}${parts2.join("/")}`;
-    });
-    return `#${rendered.join(" ")}`;
-  }
-  const implicit = limits.every((limit) => IMPLICIT_QUOTA_LABELS.has(limit.label));
-  if (implicit) {
-    const text = `#${limits.map((limit) => `${Math.floor(limit.percent)}%`).join("/")}`;
-    return signal(text, severityTone(quotaSeverity(snapshot)), colors);
-  }
-  const parts = limits.map((limit) => signal(
-    `${Math.floor(limit.percent)}%`,
-    quotaTone(limit.percent),
-    colors
-  ));
-  return `#${parts.join("/")}`;
-}
 function renderSnapshot(snapshot, options = {}) {
   const colors = options.colors ?? !process.env.NO_COLOR;
   const columns = options.width || Number(process.env.COLUMNS) || 0;
   const separator = paint("dim", " | ", colors);
   const line1 = [];
   const model = displayText(snapshot.model).replace(/\s+\([^)]*\)$/, "");
-  if (model) line1.push(signal(model, severityTone(snapshot.modelSeverity), colors));
+  if (model) line1.push(signal(model, severityTone2(snapshot.modelSeverity), colors));
   const effort = displayText(snapshot.effort).slice(0, 16);
   if (effort) {
     const effortTone = effort === "high" ? "yellow" : ["xhigh", "max"].includes(effort) ? "red" : null;
     line1.push(signal(shortEffort(effort), effortTone, colors));
   }
-  if (isFiniteNumber(snapshot.totalInput) && isFiniteNumber(snapshot.contextSize) && snapshot.contextSize > 0) {
+  if (isFiniteNumber2(snapshot.totalInput) && isFiniteNumber2(snapshot.contextSize) && snapshot.contextSize > 0) {
     const pressure = snapshot.totalInput * (snapshot.turns || 0);
     const pressureTone = toneFor(
       pressure,
@@ -525,7 +548,7 @@ function renderSnapshot(snapshot, options = {}) {
       HUD_DESIGN.warning.contextFullness.red
     );
     const token = signal(compactTokens(snapshot.totalInput), pressureTone, colors);
-    const pct = isFiniteNumber(snapshot.context) ? signal(`/${Math.floor(snapshot.context)}%`, fullnessTone, colors) : "";
+    const pct = isFiniteNumber2(snapshot.context) ? signal(`/${Math.floor(snapshot.context)}%`, fullnessTone, colors) : "";
     const turns = snapshot.turns > 0 ? signal(` ${snapshot.turns}t`, pressureTone, colors) : "";
     line1.push(`${token}${pct}${turns}`);
   }
@@ -541,18 +564,18 @@ function renderSnapshot(snapshot, options = {}) {
     }
   }
   if (snapshot.limits.length) {
-    line1.push(renderQuota(snapshot, colors));
+    line1.push(renderQuota(snapshot, (value, tone) => signal(value, tone, colors)));
   }
-  const resets = (snapshot.resets || []).map((reset) => formatReset(reset.resetAt, reset.label === "7d")).filter(Boolean);
-  if (resets.length) {
-    line1.push(`\u21BB${resets.join("/")}`);
+  const resets = renderResets(snapshot);
+  if (resets) {
+    line1.push(resets);
   }
   const promotion = promotionToken(snapshot, colors);
   if (promotion) line1.push(promotion);
   const lines = [];
   if (line1.length) lines.push(line1.join(separator));
   const line2 = [];
-  if (isFiniteNumber(snapshot.cost) && snapshot.cost > 0) {
+  if (isFiniteNumber2(snapshot.cost) && snapshot.cost > 0) {
     line2.push(signal(
       `$${snapshot.cost.toFixed(2)}`,
       toneFor(
@@ -587,8 +610,8 @@ function renderSnapshot(snapshot, options = {}) {
     ].join("");
     line3.push(paint("dim", ` ${ref}${suffix}`, colors));
   }
-  const added = isFiniteNumber(snapshot.linesAdded) ? Math.floor(snapshot.linesAdded) : 0;
-  const removed = isFiniteNumber(snapshot.linesRemoved) ? Math.floor(snapshot.linesRemoved) : 0;
+  const added = isFiniteNumber2(snapshot.linesAdded) ? Math.floor(snapshot.linesAdded) : 0;
+  const removed = isFiniteNumber2(snapshot.linesRemoved) ? Math.floor(snapshot.linesRemoved) : 0;
   if (added > 0 || removed > 0) line3.push(paint("dim", `+${added}/-${removed}`, colors));
   if (snapshot.cwd) {
     const designMaximum = columns ? Math.max(

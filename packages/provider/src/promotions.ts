@@ -56,6 +56,15 @@ export interface PromotionWindow {
    */
   endpoints?: string[];
   /**
+   * Case-insensitive model substrings this window applies to, e.g. ["gemini"].
+   *
+   * A host like Antigravity serves multiple model pools under one platform
+   * name. Like `endpoints`, a window naming `models` stays hidden whenever the
+   * caller cannot name the active model, so a Gemini-only schedule never lights
+   * up during a Claude turn.
+   */
+  models?: string[];
+  /**
    * IANA zone the clock times are written in. Omitted means UTC, which is how
    * vendors publish campaign hours; the HUD converts to the reader's own zone.
    */
@@ -183,6 +192,16 @@ function normalizeWindow(value: unknown, index: number): PromotionWindow | null 
     const endpoints = raw.endpoints.map(endpointHost).filter(Boolean);
     if (!endpoints.length) return null;
     window.endpoints = endpoints;
+  }
+  if (raw.models !== undefined) {
+    if (!Array.isArray(raw.models)) return null;
+    const models = [...new Set(
+      raw.models
+        .map((entry) => safeText(entry, 64).toLowerCase())
+        .filter(Boolean),
+    )];
+    if (!models.length) return null;
+    window.models = models;
   }
   if (raw.days !== undefined) {
     const days = normalizeDays(raw.days);
@@ -331,18 +350,21 @@ export function readPromotionWindows(
  */
 export function resolvePromotion(
   windows: PromotionWindow[],
-  options: { platform?: Platform; endpoint?: string; now?: number } = {},
+  options: { platform?: Platform; endpoint?: string; model?: string; now?: number } = {},
 ): PromotionStatus | null {
   const now = options.now ?? Math.floor(Date.now() / 1_000);
   const endpoint = endpointHost(options.endpoint);
+  const model = safeText(options.model, 128).toLowerCase();
   const applicable = windows.filter((window) =>
     (!window.platforms?.length || !options.platform ||
       window.platforms.includes(options.platform)) &&
     // An unstated platform is a caller that did not narrow the question; an
-    // unstated endpoint is a caller that cannot tell which API it is billed
-    // on, and that is the one case a per-endpoint campaign must not survive.
+    // unstated endpoint or model is a caller that cannot tell which API or
+    // model pool is billed, and scoped campaigns must not survive that.
     (!window.endpoints?.length ||
-      (endpoint !== "" && window.endpoints.includes(endpoint)))
+      (endpoint !== "" && window.endpoints.includes(endpoint))) &&
+    (!window.models?.length ||
+      (model !== "" && window.models.some((pattern) => model.includes(pattern.toLowerCase()))))
   );
   // One schedule pass per window, then the same occurrences bucketed by group:
   // an open run has to be measured across every entry that continues it, or a
@@ -352,7 +374,7 @@ export function resolvePromotion(
   // undeclared window by its id would merge two entries that merely share an
   // id, and would pull in a window whose id happens to spell someone's group.
   const byGroup = new Map<string | PromotionWindow, Occurrence[]>();
-  const groupSize = new Map<string | PromotionWindow, number>();
+  const groupWindows = new Map<string | PromotionWindow, PromotionWindow[]>();
   for (const window of applicable) {
     const occurrences = occurrencesFor(window, now);
     occurrencesByWindow.set(window, occurrences);
@@ -360,7 +382,9 @@ export function resolvePromotion(
     const bucket = byGroup.get(key);
     if (bucket) bucket.push(...occurrences);
     else byGroup.set(key, [...occurrences]);
-    groupSize.set(key, (groupSize.get(key) ?? 0) + 1);
+    const members = groupWindows.get(key);
+    if (members) members.push(window);
+    else groupWindows.set(key, [window]);
   }
   // runEnd chains in one ascending pass, so the merged run has to be sorted.
   for (const bucket of byGroup.values()) {
@@ -372,6 +396,7 @@ export function resolvePromotion(
     for (const occurrence of occurrences) {
       if (occurrence.startsAt <= now && now < occurrence.endsAt) {
         const key = window.group === undefined ? window : `group:${window.group}`;
+        const members = groupWindows.get(key) ?? [window];
         return {
           id: window.id,
           label: window.label,
@@ -380,8 +405,10 @@ export function resolvePromotion(
             byGroup.get(key) ?? occurrences,
             occurrence,
             now,
-            // Only a group of one can trust the single-window horizon tail.
-            { horizon: (groupSize.get(key) ?? 1) === 1 },
+            {
+              horizon: members.length === 1,
+              groupWindows: members.length > 1 ? members : undefined,
+            },
           ),
         };
       }
@@ -406,6 +433,7 @@ export function currentPromotion(
   options: {
     platform?: Platform;
     endpoint?: string;
+    model?: string;
     now?: number;
     env?: NodeJS.ProcessEnv;
   } = {},

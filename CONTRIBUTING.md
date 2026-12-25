@@ -54,6 +54,7 @@ silently rewriting the inherited contract.
 Add the narrowest test that proves the public behavior:
 
 - provider facts or lifecycle: `packages/provider/test`;
+- formal specifications, differential vectors and source fingerprints: `formal/` (`npm run verify:formal`; see [formal/README.md](formal/README.md));
 - display policy or ANSI output: `plugins/agent-hud/test`;
 - host configuration changes: `plugins/agent-hud/test/setup.test.mjs`;
 - shell parity: `plugins/agent-hud/test/legacy-differential.test.mjs`;
@@ -64,6 +65,7 @@ A TypeScript build alone is insufficient. Before submitting, run:
 
 ```bash
 npm run release:check
+npm run verify:formal # when Lean 4 and Z3 are installed and mirrored sources change
 node plugins/agent-hud/dist/cli.js setup codex --dry-run
 node plugins/agent-hud/dist/cli.js setup claude --dry-run
 node plugins/agent-hud/dist/cli.js setup cursor --dry-run

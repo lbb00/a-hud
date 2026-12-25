@@ -123,7 +123,7 @@ agent-hud | main*↑2 | +128/-17 | /workspace/agent-hud
 
 ## 优惠时段
 
-厂商会做限时活动，比如错峰折扣、周末加量，这些不会出现在任何宿主的状态数据里。Agent HUD 把它们显示成一个徽标。共享时段表放在仓库的 [`packages/provider/promotions.json`](packages/provider/promotions.json)，改一次所有人生效，不用每个人各配一遍。表里内置了下面说的 DeepSeek 错峰窗口；其余条目走 PR 提交，因为写一条没核实过的时段比不显示更糟。
+厂商会做限时活动，比如错峰折扣、周末加量，这些不会出现在任何宿主的状态数据里。Agent HUD 把它们显示成一个徽标。共享时段表放在仓库的 [`packages/provider/promotions.json`](packages/provider/promotions.json)，改一次所有人生效，不用每个人各配一遍。表里内置了下面说的 DeepSeek 错峰窗口和 Claude 圣诞 2026 双倍额度窗口；其余条目走 PR 提交，因为写一条没核实过的时段比不显示更糟。
 
 这张表通过三条路到你机器上，后面的覆盖前面的。一是从仓库抓取后缓存到 `~/.agent-hud/promotions-cache.json`，最多六小时刷新一次，由后台进程完成，状态栏不会等它；抓取失败时上一份好的副本继续用。二是随包发布的内置副本，在第一次抓取之前、没网的时候，以及它比缓存新的时候顶上。三是你自己的 `~/.agent-hud/config.json`，叠在最上层，和共享表冲突时你的配置赢。`AGENT_HUD_NO_REMOTE=1` 只关掉抓取，内置副本和你的配置照常工作。
 
@@ -149,7 +149,7 @@ agent-hud | main*↑2 | +128/-17 | /workspace/agent-hud
 
 钟点按 UTC 解释，官方公告上的时间可以照抄，HUD 展示时换算成你本地的时区。如果你更愿意直接写本地时间，给这条窗口加上 `"timezone": "Asia/Shanghai"`。两种写法都处理夏令时切换；时区名写错时只丢掉这一条窗口，不会把它的钟点当成 UTC 显示出一个错误时间。
 
-必填的只有 `start` 和 `end`；`end` 不晚于 `start` 表示跨零点。`days` 可以写 `0`（周日）到 `6`，也可以写三字母缩写；`platforms` 限定只对某些宿主生效；`from` 和 `until` 圈定活动起止日期；`"enabled": false` 可以临时关掉一条而不用删。本地条目的 `id` 和共享表某条相同时，本地那条取代它。用来限定范围的字段写错时，这一条窗口整条被丢掉，不会退化成"不限制"而在所有宿主、所有日子都显示。
+必填的只有 `start` 和 `end`；`end` 不晚于 `start` 表示跨零点。`days` 可以写 `0`（周日）到 `6`，也可以写三字母缩写；`platforms` 限定只对某些宿主生效；`models` 限定当前模型名（不区分大小写）包含列表里的任一子串；`from` 和 `until` 圈定活动起止日期；`"enabled": false` 可以临时关掉一条而不用删。本地条目的 `id` 和共享表某条相同时，本地那条取代它。用来限定范围的字段写错时，这一条窗口整条被丢掉，不会退化成"不限制"而在所有宿主、所有日子都显示。和 `endpoints` 一样，声明了 `models` 的窗口在调用方无法提供当前模型名时会隐藏。
 
 如果一个优惠覆盖的是某些时段之外的全部时间，它就没法写成一条窗口，只能拆成几条。给这几条相同的 `group`，倒计时就会覆盖整段连续的优惠，而不是停在其中某一条自己结束的时刻：
 
@@ -180,10 +180,13 @@ agent-hud | main*↑2 | +128/-17 | /workspace/agent-hud
 
 DeepSeek 的错峰定价已内置在共享表里：北京时间工作日 09:00-12:00、14:00-18:00 为高峰，其余时间——夜间、午休和周末——都是半价空闲。共享表把它拆成三条限定 `api.deepseek.com` 的窗口，空闲时段徽标显示 `%50%`。中国法定节假日暂未建模：落在工作日的节假日仍会显示高峰，因为当前用的是“工作日”这一近似规则。
 
-想看每份时段表从哪来、解析出来的每条时段、本次用了哪些筛选条件、当前哪一条生效，换成你自己的端点运行：
+Claude 的 Holiday 2026 双倍额度活动也已内置在共享表里，仅匹配官方 Claude Code（`platforms: ["claude"]`、`endpoints: ["api.anthropic.com"]`），以三条 `group: "claude-holiday-2026"` 窗口覆盖 `2026-12-21 11:00 PT` 至 `2027-01-03 16:00 PT`。由于仅凭端点无法区分 `api.anthropic.com` 上的 `ANTHROPIC_API_KEY` 按量计费与订阅登录，按量计费用户可在 `~/.agent-hud/config.json` 中加入 `"disabled": ["claude-holiday-2026-start", "claude-holiday-2026-main", "claude-holiday-2026-end"]` 将其隐藏。
+
+想看每份时段表从哪来、解析出来的每条时段、本次用了哪些筛选条件、当前哪一条生效，换成你自己的端点或模型运行：
 
 ```bash
 node plugins/agent-hud/dist/cli.js promotions --platform claude --endpoint https://api.example.com
+node plugins/agent-hud/dist/cli.js promotions --platform antigravity --model "Gemini 4 Hydrogen"
 ```
 
 ## 常见问题
@@ -215,16 +218,18 @@ node plugins/agent-hud/dist/cli.js promotions --platform claude --endpoint https
 ```bash
 npm ci
 npm run check
+npm run verify:formal # 需要安装 Lean 4（elan）与 Z3
 npm run lint:fix
 npm run build
 ```
 
-`npm run check` 会跑 lint、文档链接检查和全部测试。数据 [provider](packages/provider) 和 [UI 插件](plugins/agent-hud) 是两个独立的包，两者的边界见[架构说明](docs/architecture.zh-CN.md)。
+`npm run check` 会跑 lint、文档链接检查和全部测试（含对照 `formal/vectors.json` 的真实实现一致性测试和 `formal/manifest.json` 指纹检查）。`npm run verify:formal` 会执行 Lean 4 证明、差分 Lean 预言机、Z3 并发模型与镜像源码指纹校验，详见[形式化验证说明](formal/README.md)。数据 [provider](packages/provider) 和 [UI 插件](plugins/agent-hud) 是两个独立的包，两者的边界见[架构说明](docs/architecture.zh-CN.md)。
 
 ## 更多文档
 
 - [CLI 参考](plugins/agent-hud/docs/cli.md)
 - [架构说明](docs/architecture.zh-CN.md)
+- [形式化验证](formal/README.md)
 - [Provider 说明](packages/provider/README.zh-CN.md)
 - [插件说明](plugins/agent-hud/README.zh-CN.md)
 - [贡献指南](CONTRIBUTING.zh-CN.md)

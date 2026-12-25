@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { healthSeverity, HUD_DESIGN, type Severity } from "./design.js";
+import { formatReset, renderQuota, renderResets } from "./render-quota.js";
 import {
   terminalWidth,
   truncateLeft,
@@ -71,18 +72,6 @@ function severityTone(severity?: Severity): Tone | null {
   return severity && severity !== "plain" ? severity : null;
 }
 
-function severityRank(severity: Severity): number {
-  return severity === "red" ? 2 : severity === "yellow" ? 1 : 0;
-}
-
-function worseSeverity(left: Severity, right: Severity): Severity {
-  return severityRank(right) > severityRank(left) ? right : left;
-}
-
-function toneSeverity(tone: WarningTone | null): Severity {
-  return tone || "plain";
-}
-
 function more(hidden: number, colors: boolean): string | null {
   return hidden > 0 ? paint("dim", `+${hidden} more`, colors) : null;
 }
@@ -150,32 +139,6 @@ function statusLine(status: HudSnapshot["status"], colors: boolean): string | nu
 
 function shortEffort(effort: string): string {
   return ({ low: "L", medium: "M", high: "H", xhigh: "XH", max: "MAX" })[effort] || effort;
-}
-
-function toEpochSeconds(value: number | string | null | undefined): number | null {
-  if (value == null || value === "") return null;
-  const numeric = Number(value);
-  if (Number.isFinite(numeric)) {
-    return numeric < 10_000_000_000 ? numeric : numeric / 1_000;
-  }
-  const parsed = Date.parse(String(value));
-  return Number.isFinite(parsed) ? parsed / 1_000 : null;
-}
-
-function formatReset(value: number | string | null | undefined, includeWeekday = false): string {
-  if (value == null || value === "") return "";
-  const epoch = toEpochSeconds(value);
-  if (epoch == null) return "";
-  const date = new Date(epoch * 1_000);
-  if (Number.isNaN(date.getTime())) return "";
-  const hhmm = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
-  if (!includeWeekday || date.toDateString() === new Date().toDateString()) return hhmm;
-  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(date);
-  return `${weekday}${hhmm}`;
 }
 
 /**
@@ -249,93 +212,6 @@ function displayPath(cwd: string): string {
   return cwd;
 }
 
-function windowSeverity(limit: HudSnapshot["limits"][number], now: number): Severity {
-  let severity = toneSeverity(toneFor(
-    Math.floor(limit.percent),
-    HUD_DESIGN.warning.quotaUsage.yellow,
-    HUD_DESIGN.warning.quotaUsage.red,
-  ));
-
-  // Absolute percentage alone misses a low-looking quota that is burning fast.
-  // Project the window to reset, ignoring its noisy first 10%.
-  const reset = toEpochSeconds(limit.resetAt);
-  const windowSeconds = limit.windowSeconds;
-  if (
-    Math.floor(limit.percent) < HUD_DESIGN.quota.paceNoiseFloorUsage ||
-    reset == null ||
-    !windowSeconds
-  ) return severity;
-  const remaining = Math.max(1, Math.min(windowSeconds, reset - now));
-  const elapsed = windowSeconds - remaining;
-  if (elapsed < windowSeconds * HUD_DESIGN.quota.paceNoiseFloorFraction) return severity;
-  const projected = Math.floor(limit.percent) * windowSeconds / elapsed;
-  const pace = toneFor(
-    projected,
-    HUD_DESIGN.warning.quotaPace.yellow,
-    HUD_DESIGN.warning.quotaPace.red,
-  );
-  return worseSeverity(severity, toneSeverity(pace));
-}
-
-function quotaSeverity(snapshot: HudSnapshot, now = snapshot.observedAt): Severity {
-  // Match the shell's binding-window rule exactly: floor displayed percentages,
-  // let 5h win a tie, and apply pace only to that highest-used window.
-  let binding = snapshot.limits[0];
-  for (const limit of snapshot.limits) {
-    if (!binding || Math.floor(limit.percent) > Math.floor(binding.percent)) {
-      binding = limit;
-    }
-  }
-  return binding ? windowSeverity(binding, now) : "plain";
-}
-
-
-const IMPLICIT_QUOTA_LABELS = new Set(["5h", "7d", "1d"]);
-
-function quotaTone(percent: number): WarningTone | null {
-  return toneFor(
-    Math.floor(percent),
-    HUD_DESIGN.warning.quotaUsage.yellow,
-    HUD_DESIGN.warning.quotaUsage.red,
-  );
-}
-
-function renderQuota(snapshot: HudSnapshot, colors: boolean): string {
-  const { limits } = snapshot;
-  const hasGroups = limits.some((limit) => Boolean(limit.group));
-  if (hasGroups) {
-    const groups: Array<{ name: string; items: HudSnapshot["limits"] }> = [];
-    for (const limit of limits) {
-      const name = limit.group || "";
-      const current = groups.find((entry) => entry.name === name);
-      if (current) current.items.push(limit);
-      else groups.push({ name, items: [limit] });
-    }
-    const rendered = groups.map((group) => {
-      const parts = group.items.map((limit) => signal(
-        `${Math.floor(limit.percent)}%`,
-        severityTone(windowSeverity(limit, snapshot.observedAt)),
-        colors,
-      ));
-      return `${group.name}${parts.join("/")}`;
-    });
-    return `#${rendered.join(" ")}`;
-  }
-  const implicit = limits.every((limit) => IMPLICIT_QUOTA_LABELS.has(limit.label));
-  if (implicit) {
-    const text = `#${limits.map((limit) => `${Math.floor(limit.percent)}%`).join("/")}`;
-    return signal(text, severityTone(quotaSeverity(snapshot)), colors);
-  }
-  // Each pool keeps its own warning color. A full API pool must not paint a
-  // healthy Auto figure red, and the labels stay off the line.
-  const parts = limits.map((limit) => signal(
-    `${Math.floor(limit.percent)}%`,
-    quotaTone(limit.percent),
-    colors,
-  ));
-  return `#${parts.join("/")}`;
-}
-
 export function renderSnapshot(
   snapshot: HudSnapshot,
   options: { colors?: boolean; width?: number; activity?: boolean } = {},
@@ -393,13 +269,11 @@ export function renderSnapshot(
   }
 
   if (snapshot.limits.length) {
-    line1.push(renderQuota(snapshot, colors));
+    line1.push(renderQuota(snapshot, (value, tone) => signal(value, tone, colors)));
   }
-  const resets = (snapshot.resets || [])
-    .map((reset) => formatReset(reset.resetAt, reset.label === "7d"))
-    .filter(Boolean);
-  if (resets.length) {
-    line1.push(`↻${resets.join("/")}`);
+  const resets = renderResets(snapshot);
+  if (resets) {
+    line1.push(resets);
   }
   const promotion = promotionToken(snapshot, colors);
   if (promotion) line1.push(promotion);

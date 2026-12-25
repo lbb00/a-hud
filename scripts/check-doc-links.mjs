@@ -10,6 +10,7 @@ const workspaceRoot = path.resolve(
 const ignoredDirectories = new Set([
   ".git",
   ".codegraph",
+  ".lake",
   "dist",
   "node_modules",
 ]);
