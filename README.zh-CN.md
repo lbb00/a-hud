@@ -218,16 +218,18 @@ node plugins/agent-hud/dist/cli.js promotions --platform claude --endpoint https
 ```bash
 npm ci
 npm run check
+npm run verify:formal # 需要安装 Lean 4（elan）与 Z3
 npm run lint:fix
 npm run build
 ```
 
-`npm run check` 会跑 lint、文档链接检查和全部测试。数据 [provider](packages/provider) 和 [UI 插件](plugins/agent-hud) 是两个独立的包，两者的边界见[架构说明](docs/architecture.zh-CN.md)。
+`npm run check` 会跑 lint、文档链接检查和全部测试（含对照 `formal/vectors.json` 的真实实现一致性测试和 `formal/manifest.json` 指纹检查）。`npm run verify:formal` 会执行 Lean 4 证明、差分 Lean 预言机、Z3 并发模型与镜像源码指纹校验，详见[形式化验证说明](formal/README.md)。数据 [provider](packages/provider) 和 [UI 插件](plugins/agent-hud) 是两个独立的包，两者的边界见[架构说明](docs/architecture.zh-CN.md)。
 
 ## 更多文档
 
 - [CLI 参考](plugins/agent-hud/docs/cli.md)
 - [架构说明](docs/architecture.zh-CN.md)
+- [形式化验证](formal/README.md)
 - [Provider 说明](packages/provider/README.zh-CN.md)
 - [插件说明](plugins/agent-hud/README.zh-CN.md)
 - [贡献指南](CONTRIBUTING.zh-CN.md)
