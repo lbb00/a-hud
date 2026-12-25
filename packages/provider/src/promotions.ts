@@ -364,7 +364,7 @@ export function resolvePromotion(
     (!window.endpoints?.length ||
       (endpoint !== "" && window.endpoints.includes(endpoint))) &&
     (!window.models?.length ||
-      (model !== "" && window.models.some((pattern) => model.includes(pattern))))
+      (model !== "" && window.models.some((pattern) => model.includes(pattern.toLowerCase()))))
   );
   // One schedule pass per window, then the same occurrences bucketed by group:
   // an open run has to be measured across every entry that continues it, or a
@@ -374,7 +374,7 @@ export function resolvePromotion(
   // undeclared window by its id would merge two entries that merely share an
   // id, and would pull in a window whose id happens to spell someone's group.
   const byGroup = new Map<string | PromotionWindow, Occurrence[]>();
-  const groupSize = new Map<string | PromotionWindow, number>();
+  const groupWindows = new Map<string | PromotionWindow, PromotionWindow[]>();
   for (const window of applicable) {
     const occurrences = occurrencesFor(window, now);
     occurrencesByWindow.set(window, occurrences);
@@ -382,7 +382,9 @@ export function resolvePromotion(
     const bucket = byGroup.get(key);
     if (bucket) bucket.push(...occurrences);
     else byGroup.set(key, [...occurrences]);
-    groupSize.set(key, (groupSize.get(key) ?? 0) + 1);
+    const members = groupWindows.get(key);
+    if (members) members.push(window);
+    else groupWindows.set(key, [window]);
   }
   // runEnd chains in one ascending pass, so the merged run has to be sorted.
   for (const bucket of byGroup.values()) {
@@ -394,6 +396,7 @@ export function resolvePromotion(
     for (const occurrence of occurrences) {
       if (occurrence.startsAt <= now && now < occurrence.endsAt) {
         const key = window.group === undefined ? window : `group:${window.group}`;
+        const members = groupWindows.get(key) ?? [window];
         return {
           id: window.id,
           label: window.label,
@@ -402,8 +405,10 @@ export function resolvePromotion(
             byGroup.get(key) ?? occurrences,
             occurrence,
             now,
-            // Only a group of one can trust the single-window horizon tail.
-            { horizon: (groupSize.get(key) ?? 1) === 1 },
+            {
+              horizon: members.length === 1,
+              groupWindows: members.length > 1 ? members : undefined,
+            },
           ),
         };
       }

@@ -52,6 +52,7 @@ test("Antigravity statusline applies model-scoped promotions only to matching mo
       AGENT_HUD_CONFIG: configPath,
       AGENT_HUD_NO_REMOTE: "1",
       COLUMNS: "120",
+      NO_COLOR: "",
     },
   });
 

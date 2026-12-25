@@ -10,15 +10,16 @@ function pstSeconds(year, month, day, hour, minute = 0) {
   return Date.UTC(year, month - 1, day, hour + 8, minute) / 1_000;
 }
 
-async function claudeHolidayWindows() {
+async function claudeHolidayWindows(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "agent-hud-claude-holiday-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const sources = promotionSources({ AGENT_HUD_DATA_DIR: directory });
   assert.equal(sources.sharedOrigin, "bundled");
   return sources.shared.filter((window) => window.group === "claude-holiday-2026");
 }
 
-test("Claude Holiday 2026 2x window is bundled and scoped to first-party Claude Code", async () => {
-  const windows = await claudeHolidayWindows();
+test("Claude Holiday 2026 2x window is bundled and scoped to first-party Claude Code", async (t) => {
+  const windows = await claudeHolidayWindows(t);
   assert.equal(windows.length, 3);
   for (const window of windows) {
     assert.equal(window.label, "2x");
@@ -28,8 +29,8 @@ test("Claude Holiday 2026 2x window is bundled and scoped to first-party Claude 
   }
 });
 
-test("reports pending before 2026-12-21 11:00 PT and active through 2027-01-03 16:00 PT", async () => {
-  const windows = await claudeHolidayWindows();
+test("reports pending before 2026-12-21 11:00 PT and active through 2027-01-03 16:00 PT", async (t) => {
+  const windows = await claudeHolidayWindows(t);
 
   const beforeStart = resolvePromotion(windows, {
     platform: "claude",
@@ -42,6 +43,8 @@ test("reports pending before 2026-12-21 11:00 PT and active through 2027-01-03 1
 
   const endInstant = pstSeconds(2027, 1, 3, 16, 0);
   for (const [label, now] of [
+    ["Dec 21 start day (beyond 8-day scan horizon)", pstSeconds(2026, 12, 21, 12, 0)],
+    ["Dec 25 (beyond 8-day scan horizon)", pstSeconds(2026, 12, 25, 12, 0)],
     ["Dec 26 inside main entry", pstSeconds(2026, 12, 26, 12, 0)],
     ["Dec 31 year boundary", pstSeconds(2026, 12, 31, 23, 30)],
     ["Jan 3 final day", pstSeconds(2027, 1, 3, 15, 0)],
@@ -66,8 +69,8 @@ test("reports pending before 2026-12-21 11:00 PT and active through 2027-01-03 1
   );
 });
 
-test("hides Claude Holiday 2026 2x on other hosts, proxies, and unstated endpoints", async () => {
-  const windows = await claudeHolidayWindows();
+test("hides Claude Holiday 2026 2x on other hosts, proxies, and unstated endpoints", async (t) => {
+  const windows = await claudeHolidayWindows(t);
   const during = pstSeconds(2026, 12, 26, 12, 0);
 
   for (const platform of ["codex", "pi", "antigravity", "cursor"]) {

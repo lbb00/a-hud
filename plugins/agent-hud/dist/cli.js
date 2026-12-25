@@ -321,7 +321,7 @@ import path2 from "node:path";
 var BUNDLED_PROMOTIONS = {
   "version": 1,
   "updated": "2026-12-25",
-  "notes": `Shared promotional windows. Vendor campaigns appear in no host's status payload and change without notice, so they are maintained here by pull request instead of being hardcoded in the runtime. Clock times are UTC unless a window sets "timezone". DeepSeek's idle-hour pricing is permanent: Beijing weekdays (Monday to Friday) 09:00-12:00 and 14:00-18:00 are peak, and every other hour, weekends included, is idle at half price. Chinese statutory holidays are not modeled yet, so a holiday that falls on a weekday still reads as peak. The three idle-hour entries share "group": "deepseek-offpeak", so the countdown covers the whole continuous idle stretch instead of stopping at the end of whichever entry is open. Claude's Holiday 2026 promotion grants 2x usage on eligible paid subscriptions (including Claude Code, excluding API and non-first-party routes) from 2026-12-21 11:00 PT through 2027-01-03 16:00 PT; its three entries share "group": "claude-holiday-2026". See the README for the field reference.`,
+  "notes": `Shared promotional windows. Vendor campaigns appear in no host's status payload and change without notice, so they are maintained here by pull request instead of being hardcoded in the runtime. Clock times are UTC unless a window sets "timezone". DeepSeek's idle-hour pricing is permanent: Beijing weekdays (Monday to Friday) 09:00-12:00 and 14:00-18:00 are peak, and every other hour, weekends included, is idle at half price. Chinese statutory holidays are not modeled yet, so a holiday that falls on a weekday still reads as peak. The three idle-hour entries share "group": "deepseek-offpeak", so the countdown covers the whole continuous idle stretch instead of stopping at the end of whichever entry is open. Claude's Holiday 2026 promotion grants 2x usage on eligible paid subscriptions (including Claude Code, excluding API billing and non-first-party routes) from 2026-12-21 11:00 PT through 2027-01-03 16:00 PT; its three entries share "group": "claude-holiday-2026". Note that endpoint routing alone cannot distinguish ANTHROPIC_API_KEY pay-as-you-go from subscription OAuth on api.anthropic.com; API-key users can hide these IDs in ~/.agent-hud/config.json. See the README for the field reference.`,
   "promotions": [
     {
       "id": "deepseek-offpeak-overnight",
@@ -659,14 +659,48 @@ function occurrencesFor(window, now) {
   }
   return occurrences;
 }
+var MAX_CHAIN_STEPS = 64;
+function extendGroupRunEnd(windows, initialEnd) {
+  let end = initialEnd;
+  for (let step = 0; step < MAX_CHAIN_STEPS; step += 1) {
+    let nextEnd = end;
+    for (const window of windows) {
+      const bounds = windowBounds(window);
+      if (!bounds)
+        continue;
+      const base = scanBase(bounds.zone, end);
+      for (const offset of [-1, 0]) {
+        const occurrence = occurrenceOn(window, bounds, base, offset);
+        if (!occurrence || occurrence.startsAt > end || occurrence.endsAt <= end) {
+          continue;
+        }
+        if (bounds.startMinutes === bounds.endMinutes && !window.days) {
+          const until = civilDate(window.until);
+          if (!until)
+            return null;
+          const last = occurrenceOn(window, bounds, base, Math.round((until - base) / 864e5));
+          if (last && last.endsAt > nextEnd)
+            nextEnd = last.endsAt;
+        } else if (occurrence.endsAt > nextEnd) {
+          nextEnd = occurrence.endsAt;
+        }
+      }
+    }
+    if (nextEnd <= end)
+      return end;
+    end = nextEnd;
+  }
+  return end;
+}
 function runEnd(occurrences, active, now, options = {}) {
   let end = active.endsAt;
   for (const occurrence of occurrences) {
     if (occurrence.startsAt <= end && occurrence.endsAt > end)
       end = occurrence.endsAt;
   }
-  if (options.horizon === false)
-    return end;
+  if (options.horizon === false) {
+    return options.groupWindows?.length ? extendGroupRunEnd(options.groupWindows, end) : end;
+  }
   const bounds = windowBounds(active.window);
   if (!bounds)
     return end;
@@ -863,10 +897,10 @@ function resolvePromotion(windows, options = {}) {
   const applicable = windows.filter((window) => (!window.platforms?.length || !options.platform || window.platforms.includes(options.platform)) && // An unstated platform is a caller that did not narrow the question; an
   // unstated endpoint or model is a caller that cannot tell which API or
   // model pool is billed, and scoped campaigns must not survive that.
-  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)) && (!window.models?.length || model !== "" && window.models.some((pattern) => model.includes(pattern))));
+  (!window.endpoints?.length || endpoint !== "" && window.endpoints.includes(endpoint)) && (!window.models?.length || model !== "" && window.models.some((pattern) => model.includes(pattern.toLowerCase()))));
   const occurrencesByWindow = /* @__PURE__ */ new Map();
   const byGroup = /* @__PURE__ */ new Map();
-  const groupSize = /* @__PURE__ */ new Map();
+  const groupWindows = /* @__PURE__ */ new Map();
   for (const window of applicable) {
     const occurrences = occurrencesFor(window, now);
     occurrencesByWindow.set(window, occurrences);
@@ -876,7 +910,11 @@ function resolvePromotion(windows, options = {}) {
       bucket.push(...occurrences);
     else
       byGroup.set(key, [...occurrences]);
-    groupSize.set(key, (groupSize.get(key) ?? 0) + 1);
+    const members = groupWindows.get(key);
+    if (members)
+      members.push(window);
+    else
+      groupWindows.set(key, [window]);
   }
   for (const bucket of byGroup.values()) {
     bucket.sort((left, right) => left.startsAt - right.startsAt);
@@ -887,17 +925,15 @@ function resolvePromotion(windows, options = {}) {
     for (const occurrence of occurrences) {
       if (occurrence.startsAt <= now && now < occurrence.endsAt) {
         const key = window.group === void 0 ? window : `group:${window.group}`;
+        const members = groupWindows.get(key) ?? [window];
         return {
           id: window.id,
           label: window.label,
           active: true,
-          changesAt: runEnd(
-            byGroup.get(key) ?? occurrences,
-            occurrence,
-            now,
-            // Only a group of one can trust the single-window horizon tail.
-            { horizon: (groupSize.get(key) ?? 1) === 1 }
-          )
+          changesAt: runEnd(byGroup.get(key) ?? occurrences, occurrence, now, {
+            horizon: members.length === 1,
+            groupWindows: members.length > 1 ? members : void 0
+          })
         };
       }
       if (occurrence.startsAt > now && (!pending || occurrence.startsAt < pending.startsAt)) {
@@ -2605,7 +2641,8 @@ function promotions(platform, endpoint, model) {
 `);
   const normalizedEndpoint = endpoint === void 0 ? void 0 : endpointHost(endpoint);
   const endpointFilter = endpoint === void 0 ? "not provided (endpoint-scoped windows excluded)" : normalizedEndpoint || "invalid";
-  const modelFilter = model === void 0 ? "" : `; model ${model || "empty"}`;
+  const sanitizedModel = model === void 0 ? void 0 : safeText(model, 128);
+  const modelFilter = sanitizedModel === void 0 ? "" : `; model ${sanitizedModel || "empty"}`;
   process.stdout.write(
     `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}${modelFilter}
 `

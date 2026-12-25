@@ -71,6 +71,15 @@ test("matches a model-scoped window case-insensitively and hides it on other mod
     }),
     null,
   );
+
+  // Direct programmatic callers may pass un-normalized uppercase patterns.
+  assert.equal(
+    resolvePromotion(
+      [{ id: "raw", label: "50%", models: ["Gemini"], start: "00:00", end: "00:00" }],
+      { platform: "antigravity", model: "gemini-3.5-flash", now: activeNow },
+    ).active,
+    true,
+  );
 });
 
 test("drops a window whose models field is present but unusable", async () => {

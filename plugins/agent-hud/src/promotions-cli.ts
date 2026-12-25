@@ -4,6 +4,7 @@ import {
   remoteFetchDisabled,
   resolveConfigPath,
   resolvePromotion,
+  safeText,
   sharedCachePath,
   sharedPromotionsUrl,
   type Platform,
@@ -31,7 +32,8 @@ export function promotions(
   const endpointFilter = endpoint === undefined
     ? "not provided (endpoint-scoped windows excluded)"
     : normalizedEndpoint || "invalid";
-  const modelFilter = model === undefined ? "" : `; model ${model || "empty"}`;
+  const sanitizedModel = model === undefined ? undefined : safeText(model, 128);
+  const modelFilter = sanitizedModel === undefined ? "" : `; model ${sanitizedModel || "empty"}`;
   process.stdout.write(
     `filter: platform ${platform ?? "all"}; endpoint ${endpointFilter}${modelFilter}\n`,
   );
