@@ -125,8 +125,9 @@ async function acquireHygieneLock(
       try {
         const before = await fs.stat(lockPath);
         if (nowMs - before.mtimeMs <= staleLockMs) return null;
-        // Compare identity immediately before unlinking. This avoids deleting a
-        // new process's lock after another contender replaced a stale one.
+        // Compare identity before unlinking to narrow the window for deleting a
+        // new process's lock. Because stat and unlink are not atomic, this
+        // reduces rather than eliminates the stale-lock recovery race.
         const current = await fs.stat(lockPath);
         if (before.dev !== current.dev || before.ino !== current.ino) return null;
         await fs.unlink(lockPath);
@@ -202,8 +203,9 @@ async function sweepPrivateFiles(
  * Opportunistically repair permissions and bound a private cache directory.
  *
  * A timestamp file makes the common path one stat instead of one readdir. An
- * O_EXCL lock coalesces concurrent Claude/Codex processes; an inode check makes
- * stale-lock recovery safe against replacing another process's new lock.
+ * O_EXCL lock coalesces concurrent Claude/Codex processes on a best-effort
+ * basis; an inode check narrows (but does not eliminate, due to stat/unlink
+ * TOCTOU) the chance of removing another process's replacement lock.
  */
 export async function maybeSweepPrivateFiles(
   directory: string,
@@ -243,6 +245,8 @@ export async function maybeSweepPrivateFiles(
     } finally {
       await lock.close().catch(() => undefined);
       try {
+        // Best-effort owner check before unlinking; stat and unlink are not
+        // atomic, so concurrent stale-lock recovery remains advisory.
         const currentLock = await fs.stat(lockPath);
         if (
           ownedLock &&

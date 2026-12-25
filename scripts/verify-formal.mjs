@@ -340,7 +340,7 @@ function verifyLeanAndOracle() {
   const { queries, expectations } = buildOracleQueries(vectors);
   const oracleBin = path.join(leanDir, ".lake", "build", "bin", `oracle${exeSuffix()}`);
   const run = runCommand(oracleBin, [], leanDir, `${queries.join("\n")}\n`);
-  const actualLines = run.stdout === "" ? [] : run.stdout.split(/\r?\n/u);
+  const actualLines = expectations.length === 0 ? [] : run.stdout.split(/\r?\n/u);
   assert.equal(
     actualLines.length,
     expectations.length,
