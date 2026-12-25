@@ -84,10 +84,10 @@ node scripts/verify-formal.mjs --update-manifest
   that checking `before.dev/ino === current.dev/ino` before a path-based
   `fs.unlink(lockPath)` does not eliminate the race between the second `stat` and
   `unlink`. A contender paused there can delete another process's freshly created
-  lock and admit concurrent sweeps. Note that comments in `io.ts` currently
-  describe this check as safe; hardening the lock requires atomic identity-guarded
-  removal or a generation-token design (and POSIX inode reuse must also be
-  considered).
+  lock and admit concurrent sweeps. Comments in `io.ts` document this as
+  best-effort narrowing rather than mutual exclusion; hardening the lock
+  requires atomic identity-guarded removal or a generation-token design (and
+  POSIX inode reuse must also be considered).
 - **Abstraction boundaries**: `Promotions.lean` models normalized inputs (after
   `endpointHost()`, trimming, and `shared: false` / `enabled: false` folding into
   `disabled`) on minute/epoch timelines rather than formalizing the IANA
