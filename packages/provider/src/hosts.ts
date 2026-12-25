@@ -218,7 +218,9 @@ function antigravityQuota(
         ...(resetAt == null ? {} : { resetAt }),
         ...(group == null ? {} : { group }),
       },
-      ...(resetAt != null && groupOrder === 0 ? { reset: { label, resetAt } } : {}),
+      ...(resetAt != null
+        ? { reset: { label, resetAt, ...(group == null ? {} : { group }) } }
+        : {}),
     });
   }
   items.sort((a, b) => a.groupOrder - b.groupOrder || a.order - b.order);

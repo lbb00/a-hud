@@ -128,8 +128,8 @@ test("renders both Antigravity model pools with active pool first, and ignores e
   assert.equal(Math.round(gemini.limits[0].percent), 3);
   assert.equal(Math.round(gemini.limits[1].percent), 2);
   assert.deepEqual(gemini.resets, [
-    { label: "5h", resetAt: 18_433 },
-    { label: "7d", resetAt: "2026-12-11T04:13:59Z" },
+    { label: "5h", resetAt: 18_433, group: "G" },
+    { label: "7d", resetAt: "2026-12-11T04:13:59Z", group: "G" },
   ]);
 
   const claude = normalizeAntigravityStatus({
@@ -145,5 +145,32 @@ test("renders both Antigravity model pools with active pool first, and ignores e
     ["C:5h", "C:7d", "G:5h", "G:7d"],
   );
   assert.deepEqual(claude.limits.map((l) => Math.round(l.percent)), [0, 0, 3, 2]);
-  assert.deepEqual(claude.resets, []);
+  assert.deepEqual(claude.resets, [
+    { label: "5h", resetAt: 18_433, group: "G" },
+    { label: "7d", resetAt: "2026-12-11T04:13:59Z", group: "G" },
+  ]);
+
+  const bothActive = normalizeAntigravityStatus({
+    product: "antigravity",
+    model: { id: "Gemini 4 Hydrogen (Medium)", display_name: "Gemini 4 Hydrogen (Medium)" },
+    quota: {
+      ...sharedQuota,
+      "3p-5h": {
+        remaining_fraction: 0.85,
+        reset_in_seconds: 7_200,
+      },
+      "3p-weekly": {
+        remaining_fraction: 0.9,
+        reset_time: "2026-12-12T05:00:00Z",
+      },
+    },
+    agent_state: "idle",
+  }, { ...state, platform: "antigravity" }, 1_000);
+
+  assert.deepEqual(bothActive.resets, [
+    { label: "5h", resetAt: 18_433, group: "G" },
+    { label: "7d", resetAt: "2026-12-11T04:13:59Z", group: "G" },
+    { label: "5h", resetAt: 8_200, group: "C" },
+    { label: "7d", resetAt: "2026-12-12T05:00:00Z", group: "C" },
+  ]);
 });

@@ -56,6 +56,7 @@ export interface UsageLimit {
 export interface UsageReset {
   label: string;
   resetAt: number | string;
+  group?: string;
 }
 
 export interface ProviderState {
