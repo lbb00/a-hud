@@ -123,7 +123,7 @@ Color means warning level and nothing else; brightness marks hierarchy. Green is
 
 ## Promotional windows
 
-Vendors run temporary campaigns, such as off-peak discounts or weekend bonuses, that no host reports in its status payload. Agent HUD shows them as a badge. The shared schedule lives in this repository, in [`packages/provider/promotions.json`](packages/provider/promotions.json), so a campaign is corrected once for everyone instead of in every user's config. It ships the DeepSeek idle-hour windows described below; anything else arrives by pull request, because a window nobody verified is worse than no badge.
+Vendors run temporary campaigns, such as off-peak discounts or weekend bonuses, that no host reports in its status payload. Agent HUD shows them as a badge. The shared schedule lives in this repository, in [`packages/provider/promotions.json`](packages/provider/promotions.json), so a campaign is corrected once for everyone instead of in every user's config. It ships the DeepSeek idle-hour windows and Claude's Holiday 2026 2x window described below; anything else arrives by pull request, because a window nobody verified is worse than no badge.
 
 The schedule reaches your machine three ways, and the later ones win. A copy is fetched from this repository into `~/.agent-hud/promotions-cache.json` at most every six hours, by a background process that no status line waits on; if a fetch fails, the last good copy stays. The published package also bundles a copy, which answers before the first fetch, when the network is unavailable, and whenever it is newer than the cache. Your own `~/.agent-hud/config.json` sits on top and wins wherever the two disagree. `AGENT_HUD_NO_REMOTE=1` switches off the fetch alone; the bundled copy and your config keep working.
 
@@ -149,7 +149,7 @@ The examples below are made up. Your config can add windows, hide shared ones by
 
 Clock times are UTC, so they can be copied from a vendor announcement unchanged; the HUD converts them to your own zone. Add `"timezone": "Asia/Shanghai"` to a window if you would rather write local hours. Daylight-saving changes are handled either way, and a misspelled zone name drops that one window instead of quietly reading its hours as UTC.
 
-Only `start` and `end` are required. An `end` at or before `start` crosses midnight. `days` takes `0` for Sunday or three-letter names, `platforms` limits the window to some hosts, `from` and `until` bound the campaign, and `"enabled": false` switches a window off without deleting it. A local window with the same `id` as a shared one replaces it. A window whose narrowing field has an unusable value is dropped whole, so a typo never turns into a badge that shows on every host, every day.
+Only `start` and `end` are required. An `end` at or before `start` crosses midnight. `days` takes `0` for Sunday or three-letter names, `platforms` limits the window to some hosts, `models` limits it to active model names containing any listed case-insensitive substring, `from` and `until` bound the campaign, and `"enabled": false` switches a window off without deleting it. A local window with the same `id` as a shared one replaces it. A window whose narrowing field has an unusable value is dropped whole, so a typo never turns into a badge that shows on every host, every day. Like `endpoints`, a window declaring `models` stays hidden when the caller cannot name the active model.
 
 A discount that covers the complement of some hours cannot be written as one window, so it is split into several. Give those entries the same `group` and the countdown covers the whole continuous run instead of stopping at the end of whichever entry is open:
 
@@ -180,10 +180,13 @@ The match is on the host part of the base URL, so `https://api.example.com/v1` a
 
 DeepSeek's idle-hour pricing ships in the shared schedule: Beijing weekdays are peak 09:00-12:00 and 14:00-18:00, and everything else — nights, the noon break, and weekends — is idle at half price. The schedule models that as three endpoint-scoped `api.deepseek.com` windows, so the badge reads `%50%` whenever the idle rate applies. Chinese statutory holidays are not modeled yet: a holiday that falls on a weekday still reads as peak, because the weekday rule is the approximation in use.
 
-To see where each schedule came from, every parsed window, the filters applied, and what is active right now, run this with your own endpoint:
+Claude's Holiday 2026 promotion also ships in the shared schedule for first-party Claude Code (`platforms: ["claude"]`, `endpoints: ["api.anthropic.com"]`), running `2026-12-21 11:00 PT` through `2027-01-03 16:00 PT` as three grouped entries (`group: "claude-holiday-2026"`). Because endpoint routing cannot tell `ANTHROPIC_API_KEY` pay-as-you-go apart from subscription OAuth on `api.anthropic.com`, API-key users can hide those entries in `~/.agent-hud/config.json` via `"disabled": ["claude-holiday-2026-start", "claude-holiday-2026-main", "claude-holiday-2026-end"]`.
+
+To see where each schedule came from, every parsed window, the filters applied, and what is active right now, run this with your own endpoint or model:
 
 ```bash
 node plugins/agent-hud/dist/cli.js promotions --platform claude --endpoint https://api.example.com
+node plugins/agent-hud/dist/cli.js promotions --platform antigravity --model "Gemini 4 Hydrogen"
 ```
 
 ## FAQ

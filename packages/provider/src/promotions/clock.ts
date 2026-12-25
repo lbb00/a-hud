@@ -189,22 +189,66 @@ export function occurrencesFor(
  * allowed day, `until`, and with no `until` it has no end at all. That case is
  * null, never a date, because any date would be an invention.
  */
+const MAX_CHAIN_STEPS = 64;
+
+/**
+ * Extends a multi-window group's run end past the initial eight-day scan by
+ * following touching occurrences across sibling entries. Uninterrupted daily
+ * windows jump directly to `until` (or return `null` when unbounded).
+ */
+function extendGroupRunEnd(
+  windows: PromotionWindow[],
+  initialEnd: number,
+): number | null {
+  let end = initialEnd;
+  for (let step = 0; step < MAX_CHAIN_STEPS; step += 1) {
+    let nextEnd = end;
+    for (const window of windows) {
+      const bounds = windowBounds(window);
+      if (!bounds) continue;
+      const base = scanBase(bounds.zone, end);
+      for (const offset of [-1, 0]) {
+        const occurrence = occurrenceOn(window, bounds, base, offset);
+        if (!occurrence || occurrence.startsAt > end || occurrence.endsAt <= end) {
+          continue;
+        }
+        if (bounds.startMinutes === bounds.endMinutes && !window.days) {
+          const until = civilDate(window.until);
+          if (!until) return null;
+          const last = occurrenceOn(
+            window,
+            bounds,
+            base,
+            Math.round((until - base) / 86_400_000),
+          );
+          if (last && last.endsAt > nextEnd) nextEnd = last.endsAt;
+        } else if (occurrence.endsAt > nextEnd) {
+          nextEnd = occurrence.endsAt;
+        }
+      }
+    }
+    if (nextEnd <= end) return end;
+    end = nextEnd;
+  }
+  return end;
+}
+
 export function runEnd(
   occurrences: Occurrence[],
   active: Occurrence,
   now: number,
-  options: { horizon?: boolean } = {},
+  options: { horizon?: boolean; groupWindows?: PromotionWindow[] } = {},
 ): number | null {
   let end = active.endsAt;
   // Occurrences come out in ascending order, so one pass chains the whole run.
   for (const occurrence of occurrences) {
     if (occurrence.startsAt <= end && occurrence.endsAt > end) end = occurrence.endsAt;
   }
-  // The tail below reads one window's own `days` and `until`, so it only
-  // answers for a run that one window carries. A grouped run that leaves the
-  // scan keeps the end it reached: the same answer whichever entry happens to
-  // be open, and no date invented past what was actually measured.
-  if (options.horizon === false) return end;
+  if (options.horizon === false) {
+    return options.groupWindows?.length
+      ? extendGroupRunEnd(options.groupWindows, end)
+      : end;
+  }
   const bounds = windowBounds(active.window);
   if (!bounds) return end;
   const base = scanBase(bounds.zone, now);

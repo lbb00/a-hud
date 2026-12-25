@@ -57,6 +57,12 @@ async function prepareHome(root, name, transcript, now) {
   await fs.mkdir(path.dirname(portedHealth), { recursive: true });
   await fs.writeFile(portedHealth, "none\n");
   await fs.utimes(portedHealth, now, now);
+  // The shell HUD has no promotional-window concept, so parity runs with the
+  // shared schedule switched off to stay independent of the current date.
+  await fs.writeFile(
+    path.join(home, ".agent-hud", "config.json"),
+    JSON.stringify({ shared: false }),
+  );
   const transcriptPath = path.join(home, "transcript.jsonl");
   await fs.writeFile(transcriptPath, transcript);
   await fs.utimes(transcriptPath, now - 100, now - 100);
@@ -116,6 +122,8 @@ test("matches the authoritative shell HUD for the same full telemetry fixture", 
       ...process.env,
       HOME: fixture.home,
       AGENT_HUD_DATA_DIR: path.join(fixture.home, ".agent-hud"),
+      AGENT_HUD_CONFIG: path.join(fixture.home, ".agent-hud", "config.json"),
+      AGENT_HUD_NO_REMOTE: "1",
       COLUMNS: "160",
       NO_COLOR: "",
     },
@@ -164,6 +172,8 @@ test("matches partial reset-only telemetry, numeric strings, and generic model s
       ...process.env,
       HOME: fixture.home,
       AGENT_HUD_DATA_DIR: path.join(fixture.home, ".agent-hud"),
+      AGENT_HUD_CONFIG: path.join(fixture.home, ".agent-hud", "config.json"),
+      AGENT_HUD_NO_REMOTE: "1",
       COLUMNS: "59",
       NO_COLOR: "",
     },
@@ -215,6 +225,8 @@ test("matches the shell HUD Git branch spacer, dirty marker, and churn styling",
       ...process.env,
       HOME: fixture.home,
       AGENT_HUD_DATA_DIR: path.join(fixture.home, ".agent-hud"),
+      AGENT_HUD_CONFIG: path.join(fixture.home, ".agent-hud", "config.json"),
+      AGENT_HUD_NO_REMOTE: "1",
       COLUMNS: "160",
       NO_COLOR: "",
     },

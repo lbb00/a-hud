@@ -142,10 +142,11 @@ async function statusline(): Promise<void> {
   };
   if (isAntigravity) {
     const host = input as AntigravityStatusInput;
+    const facts = normalizeAntigravityStatus(host, state);
     const snapshot = snapshotFromAntigravity(
-      normalizeAntigravityStatus(host, state),
+      facts,
       host.vcs ? null : readGit(cwd),
-      currentPromotion({ platform: "antigravity" }),
+      currentPromotion({ platform: "antigravity", model: facts.model }),
     );
     printStatusline(renderSnapshot(snapshot, {
       activity: false,
@@ -157,10 +158,11 @@ async function statusline(): Promise<void> {
     const host = input as CursorStatusInput;
     const plan = await readCursorPlanUsage();
     if (plan.stale) await spawnCursorUsageRefresh(CLI_PATH);
+    const facts = normalizeCursorStatus(host, state, undefined, plan.usage);
     const snapshot = snapshotFromCursor(
-      normalizeCursorStatus(host, state, undefined, plan.usage),
+      facts,
       readGit(cwd),
-      currentPromotion({ platform: "cursor" }),
+      currentPromotion({ platform: "cursor", model: facts.model }),
     );
     printStatusline(renderSnapshot(snapshot, {
       activity: false,
@@ -183,7 +185,7 @@ async function statusline(): Promise<void> {
   const snapshot = snapshotFromClaude(
     facts,
     readGit(cwd),
-    currentPromotion({ platform: "claude", endpoint }),
+    currentPromotion({ platform: "claude", endpoint, model: facts.model }),
   );
   printStatusline(renderSnapshot(snapshot, { activity: false }));
 }
@@ -266,7 +268,7 @@ async function currentSnapshot(
   return snapshotFromState(
     state,
     git(state.cwd || cwd),
-    currentPromotion({ platform: state.platform }),
+    currentPromotion({ platform: state.platform, model: state.model }),
   );
 }
 
@@ -440,7 +442,7 @@ Usage:
   agent-hud setup all
   agent-hud demo
   agent-hud promotions [--platform claude|codex|cursor|antigravity|pi]
-                       [--endpoint URL]
+                       [--endpoint URL] [--model NAME]
                                      inspect configured promotional windows
 
 Environment:
@@ -460,7 +462,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   if (command === "setup") return setup(args);
   if (command === "demo") return demo();
   if (command === "promotions") {
-    return promotions(hookPlatform(args), valueAfter(args, "--endpoint") ?? undefined);
+    return promotions(
+      hookPlatform(args),
+      valueAfter(args, "--endpoint") ?? undefined,
+      valueAfter(args, "--model") ?? undefined,
+    );
   }
   if (command === "refresh-health") return refreshHealthCommand(args);
   if (command === "refresh-cursor-usage") return refreshCursorUsageCommand(args);

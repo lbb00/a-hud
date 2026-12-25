@@ -278,7 +278,7 @@ test("renders Cursor and Antigravity through the shared statusline entrypoint", 
     agent_state: "idle",
   });
   assert.equal(antigravityShared.status, 0, antigravityShared.stderr);
-  assert.match(antigravityShared.stdout, /^Gemini 4 Hydrogen \| M \| 10k\/1% \| #G2%\/1% C0%\/0%/);
+  assert.match(antigravityShared.stdout, /^Gemini 4 Hydrogen \| M \| 10k\/1% \| #G2%\/1% C0%\/0% \| ↻G\d{2}:\d{2}\/(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\d{2}:\d{2}/);
 
   const antigravityClaude = run({
     product: "antigravity",
@@ -301,7 +301,33 @@ test("renders Cursor and Antigravity through the shared statusline entrypoint", 
     agent_state: "idle",
   });
   assert.equal(antigravityClaude.status, 0, antigravityClaude.stderr);
-  assert.match(antigravityClaude.stdout, /^Claude Opus 5\.5 \| M \| 10k\/5% \| #C0%\/0% G2%\/1%/);
+  assert.match(antigravityClaude.stdout, /^Claude Opus 5\.5 \| M \| 10k\/5% \| #C0%\/0% G2%\/1% \| ↻G\d{2}:\d{2}\/(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\d{2}:\d{2}/);
+
+  const antigravityBothResets = run({
+    product: "antigravity",
+    session_id: "agy-both-resets",
+    conversation_id: "agy-both-resets",
+    cwd: "/workspace/agy-demo",
+    terminal_width: 120,
+    model: { id: "Gemini 4 Hydrogen (Medium)", display_name: "Gemini 4 Hydrogen (Medium)", effort: "medium" },
+    context_window: {
+      total_input_tokens: 10_000,
+      context_window_size: 1_048_576,
+      used_percentage: 1,
+    },
+    quota: {
+      "3p-5h": { remaining_fraction: 0.85, reset_time: "2026-12-04T11:00:00Z", reset_in_seconds: 7200 },
+      "3p-weekly": { remaining_fraction: 0.9, reset_time: "2026-12-12T05:00:00Z", reset_in_seconds: 610000 },
+      "gemini-5h": { remaining_fraction: 0.9725, reset_time: "2026-12-04T09:13:59Z", reset_in_seconds: 17433 },
+      "gemini-weekly": { remaining_fraction: 0.9807, reset_time: "2026-12-11T04:13:59Z", reset_in_seconds: 604233 },
+    },
+    agent_state: "idle",
+  });
+  assert.equal(antigravityBothResets.status, 0, antigravityBothResets.stderr);
+  assert.match(
+    antigravityBothResets.stdout,
+    /^Gemini 4 Hydrogen \| M \| 10k\/1% \| #G2%\/1% C15%\/9% \| ↻G\d{2}:\d{2}\/(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\d{2}:\d{2} C\d{2}:\d{2}\/(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\d{2}:\d{2}/,
+  );
 });
 
 test("returns neutral Antigravity hook decisions without changing permissions", async (t) => {
