@@ -218,16 +218,18 @@ Development needs the same Node.js and npm as [Install](#install). The published
 ```bash
 npm ci
 npm run check
+npm run verify:formal # requires Lean 4 (elan) and Z3
 npm run lint:fix
 npm run build
 ```
 
-`npm run check` runs the linter, the documentation link check, and the test suite. The data [provider](packages/provider) and the [UI plugin](plugins/agent-hud) are separate packages; [architecture](docs/architecture.md) describes the line between them.
+`npm run check` runs the linter, the documentation link check, and the test suite (including live correspondence tests against `formal/vectors.json` and the `formal/manifest.json` fingerprint check). `npm run verify:formal` runs the Lean 4 proofs, the differential Lean oracle, the Z3 concurrency models, and the mirrored-source fingerprint check documented in [formal/README.md](formal/README.md). The data [provider](packages/provider) and the [UI plugin](plugins/agent-hud) are separate packages; [architecture](docs/architecture.md) describes the line between them.
 
 ## More documentation
 
 - [CLI reference](plugins/agent-hud/docs/cli.md)
 - [Architecture](docs/architecture.md)
+- [Formal verification](formal/README.md)
 - [Open-source readiness](docs/open-source-readiness.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)

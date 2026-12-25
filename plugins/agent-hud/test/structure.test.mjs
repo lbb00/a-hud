@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const workspaceRoot = path.resolve(pluginRoot, "../..");
 const MAX_MAINTAINED_LINES = 500;
-const IGNORED_DIRECTORIES = new Set([".git", ".codegraph", "coverage", "dist", "node_modules"]);
+const IGNORED_DIRECTORIES = new Set([".git", ".codegraph", ".lake", "coverage", "dist", "node_modules"]);
 const IGNORED_FILES = new Set(["package-lock.json"]);
 
 async function maintainedFiles(directory) {

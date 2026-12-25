@@ -1,0 +1,11 @@
+name = "agent-hud-formal"
+defaultTargets = ["AgentHudFormal", "oracle"]
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "AgentHudFormal"
+roots = ["Promotions", "Lifecycle"]
+
+[[lean_exe]]
+name = "oracle"
+root = "Oracle"
